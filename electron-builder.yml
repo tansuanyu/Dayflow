@@ -53,6 +53,9 @@ extraResources:
     to: dayflow-icon.ico
 
 asar: true
+asarUnpack:
+  - "**/node_modules/sharp/**/*"
+  - "**/node_modules/@img/**/*"
 win:
   target:
     - target: nsis
