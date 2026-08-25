@@ -11,6 +11,7 @@ type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements
 type TaskDraft = Pick<Task, "title" | "description" | "projectId" | "tags" | "priority" | "scheduledDate" | "dueDate" | "recurrence">;
 type AchievementDraft = Pick<Achievement, "name" | "condition" | "description" | "experience" | "icon" | "imagePath" | "status" | "achievedAt"> & { iconUpload?: string | null; imageUpload?: string | null };
 type PhotoDraft = Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude"> & { dataUrl: string; captureThought: string };
+type PhotoBatchStartResult = { id: string; total: number };
 type CoverBackgroundMode = AppState["settings"]["coverBackgroundMode"];
 declare global {
   interface Window {
@@ -548,17 +549,23 @@ export default function Home() {
                 jobs={state.photoImportJobs}
                 onOpen={setPhotoViewer}
                 onImport={() => setPhotoEditor(true)}
-                onBatchStart={async (directory, category) =>
-                  act(
-                    () =>
-                      executeData({
-                        type: "photo.batchScan",
-                        directory,
-                        category,
-                      }),
-                    "目录扫描完成，开始导入",
-                  )
-                }
+                onSelectDirectory={async () => {
+                  try {
+                    return (await window.dayflowDesktop?.selectPhotoDirectory()) || null;
+                  } catch (error) {
+                    showToast(error instanceof Error ? error.message : "无法选择图片目录", 3600);
+                    return null;
+                  }
+                }}
+                onBatchStart={async (directory, category) => {
+                  const result = (await executeData({
+                    type: "photo.batchScan",
+                    directory,
+                    category,
+                  })) as PhotoBatchStartResult;
+                  showToast(`已发现 ${result.total} 张图片，开始导入`, 2600);
+                  return result;
+                }}
                 onBatchStatus={(job, action) =>
                   act(
                     () =>
@@ -1843,18 +1850,19 @@ function photoTimeLabel(value: string | null) {
   }).format(new Date(value));
 }
 
-function PhotosView({ photos, reflections, jobs, onOpen, onImport, onBatchStart, onBatchStatus }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onBatchStart: (directory: string, category: string) => Promise<boolean>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
+function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
+  const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
   const visible = photos.filter((photo) => category === "全部" || photo.category === category);
   const latestJob = jobs[0];
   const startBatch = async () => {
-    const directory = await window.dayflowDesktop?.selectPhotoDirectory();
+    const directory = await onSelectDirectory();
     if (!directory) return;
-    const selectedCategory = window.prompt("这些图片要归入哪个类别？", category === "全部" ? categories[0] || "未分类" : category);
-    if (selectedCategory !== null) await onBatchStart(directory, selectedCategory.trim() || "未分类");
+    setBatchDialog({ directory, jobId: null });
   };
+  const dialogJob = batchDialog?.jobId ? jobs.find((job) => job.id === batchDialog.jobId) : undefined;
   return (
     <div className="content-stack photo-page">
       <section className="panel photo-toolbar">
@@ -1905,11 +1913,16 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onBatchStart,
           <span>
             {latestJob.imported} 已导入 · {latestJob.skipped} 重复 · {latestJob.failed} 失败 · {latestJob.pending} 待处理
           </span>
-          {latestJob.status !== "completed" && (
-            <button className="secondary" onClick={() => void onBatchStatus(latestJob, latestJob.status === "paused" ? "resume" : "pause")}>
-              {latestJob.status === "paused" ? "继续" : "暂停"}
+          <div className="photo-import-job-actions">
+            {latestJob.status !== "completed" && (
+              <button className="secondary" onClick={() => void onBatchStatus(latestJob, latestJob.status === "paused" ? "resume" : "pause")}>
+                {latestJob.status === "paused" ? "继续" : "暂停"}
+              </button>
+            )}
+            <button className="secondary" onClick={() => setBatchDialog({ directory: latestJob.rootPath, jobId: latestJob.id })}>
+              查看进度
             </button>
-          )}
+          </div>
         </section>
       )}
       {mode === "map" ? (
@@ -1943,6 +1956,137 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onBatchStart,
           )}
         </section>
       )}
+      {batchDialog && (
+        <PhotoBatchImportDialog
+          directory={batchDialog.directory}
+          categories={categories}
+          defaultCategory={category === "全部" ? categories[0] || "未分类" : category}
+          job={dialogJob}
+          waitingForJob={Boolean(batchDialog.jobId && !dialogJob)}
+          onClose={() => setBatchDialog(null)}
+          onStart={async (selectedCategory) => {
+            const result = await onBatchStart(batchDialog.directory, selectedCategory);
+            setBatchDialog((current) => current && { ...current, jobId: result.id });
+          }}
+          onStatus={onBatchStatus}
+        />
+      )}
+    </div>
+  );
+}
+
+export function PhotoBatchImportDialog({ directory, categories, defaultCategory, job, waitingForJob, onClose, onStart, onStatus }: { directory: string; categories: string[]; defaultCategory: string; job?: PhotoImportJob; waitingForJob: boolean; onClose: () => void; onStart: (category: string) => Promise<void>; onStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
+  const [category, setCategory] = useState(defaultCategory);
+  const [starting, setStarting] = useState(false);
+  const [changingStatus, setChangingStatus] = useState(false);
+  const [error, setError] = useState("");
+  const processed = job ? job.total - job.pending : 0;
+  const progress = job?.total ? Math.round((processed / job.total) * 100) : 0;
+  const statusTitle = job?.status === "completed" ? "目录导入完成" : job?.status === "paused" ? "目录导入已暂停" : "正在导入图片";
+  const start = async (event: FormEvent) => {
+    event.preventDefault();
+    setStarting(true);
+    setError("");
+    try {
+      await onStart(category.trim() || "未分类");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "目录扫描失败");
+    } finally {
+      setStarting(false);
+    }
+  };
+  const changeStatus = async () => {
+    if (!job || job.status === "completed") return;
+    setChangingStatus(true);
+    const changed = await onStatus(job, job.status === "paused" ? "resume" : "pause");
+    if (!changed) setError("导入状态修改失败，请稍后重试");
+    else setError("");
+    setChangingStatus(false);
+  };
+  return (
+    <div className="overlay photo-batch-overlay" onMouseDown={(event) => event.target === event.currentTarget && !starting && onClose()}>
+      <form className="dialog photo-batch-dialog" onSubmit={start}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">BATCH PHOTO IMPORT</p>
+            <h2>{job || waitingForJob ? statusTitle : "批量导入图片"}</h2>
+          </div>
+          <button type="button" className="close" disabled={starting} onClick={onClose} aria-label="关闭批量导入窗口">
+            ×
+          </button>
+        </div>
+        <div className="photo-batch-body">
+          <div className="photo-batch-directory">
+            <span>图片目录</span>
+            <strong title={directory}>{directory}</strong>
+            {(job || waitingForJob) && <small>类别：{job?.category || category.trim() || "未分类"}</small>}
+          </div>
+          {!job && !waitingForJob ? (
+            <>
+              <label className="field">
+                <span>归档类别</span>
+                <input autoFocus required maxLength={80} list="photo-batch-category-list" value={category} onChange={(event) => setCategory(event.target.value)} />
+                <datalist id="photo-batch-category-list">
+                  {categories.map((item) => (
+                    <option value={item} key={item} />
+                  ))}
+                </datalist>
+                <small>将递归扫描子目录；重复图片会自动跳过。</small>
+              </label>
+              {starting && (
+                <div className="photo-batch-scanning" role="status">
+                  <i />
+                  <div>
+                    <strong>正在扫描目录…</strong>
+                    <small>图片较多时可能需要一些时间，请保持窗口打开。</small>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : job ? (
+            <>
+              <div className="photo-batch-progress-copy">
+                <strong>{progress}%</strong>
+                <span>{job.status === "completed" ? `已处理全部 ${job.total} 张图片` : `已处理 ${processed} / ${job.total} 张图片`}</span>
+              </div>
+              <div className="photo-batch-progress" role="progressbar" aria-label="图片导入进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                <i style={{ width: `${progress}%` }} />
+              </div>
+              <div className="photo-batch-stats">
+                <div><strong>{job.imported}</strong><span>已导入</span></div>
+                <div><strong>{job.skipped}</strong><span>重复跳过</span></div>
+                <div><strong>{job.failed}</strong><span>导入失败</span></div>
+                <div><strong>{job.pending}</strong><span>等待处理</span></div>
+              </div>
+              <p className="photo-batch-note">{job.status === "completed" ? "可以关闭窗口，图片已保存到个人档案。" : job.status === "paused" ? "进度已经保存，之后可以从这里继续。" : "关闭此窗口不会中断导入，可通过图片页的“查看进度”再次打开。"}</p>
+            </>
+          ) : (
+            <div className="photo-batch-scanning" role="status">
+              <i />
+              <div>
+                <strong>正在初始化导入任务…</strong>
+                <small>即将开始逐张读取图片和 EXIF 信息。</small>
+              </div>
+            </div>
+          )}
+          {error && <p className="form-error">{error}</p>}
+        </div>
+        <div className="dialog-foot photo-batch-foot">
+          {!job && !waitingForJob ? (
+            <>
+              <button type="button" className="secondary" disabled={starting} onClick={onClose}>取消</button>
+              <button className="primary" disabled={starting || !category.trim()}>{starting ? "正在扫描…" : "开始导入"}</button>
+            </>
+          ) : job && job.status !== "completed" ? (
+            <>
+              <button type="button" className="secondary" onClick={onClose}>后台运行</button>
+              <button type="button" className="primary" disabled={changingStatus} onClick={() => void changeStatus()}>{changingStatus ? "处理中…" : job.status === "paused" ? "继续导入" : "暂停导入"}</button>
+            </>
+          ) : (
+            <button type="button" className="primary" onClick={onClose}>完成</button>
+          )}
+        </div>
+      </form>
     </div>
   );
 }
