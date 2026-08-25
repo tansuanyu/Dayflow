@@ -47,12 +47,15 @@ const imageProcessor = {
   },
 
   async thumbnail(content, kind) {
-    const width = kind === "icon" ? 256 : 480;
-    const height = kind === "icon" ? 256 : 270;
+    const size = kind === "icon"
+      ? { width: 256, height: 256, quality: 78 }
+      : kind === "photo-grid"
+        ? { width: 640, height: 480, quality: 74 }
+        : { width: 640, height: 360, quality: 74 };
     return sharp(content, { limitInputPixels: maximumInputPixels })
       .rotate()
-      .resize({ width, height, fit: "cover", position: "centre", withoutEnlargement: true })
-      .jpeg({ quality: 72 })
+      .resize({ width: size.width, height: size.height, fit: "cover", position: "centre", withoutEnlargement: true })
+      .jpeg({ quality: size.quality, progressive: true })
       .toBuffer();
   },
 };

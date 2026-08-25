@@ -93,8 +93,12 @@ test("成就展示图与图标使用不同的中心裁剪缩略图", async () =>
     const icon = await service.execute({ type: "achievement.saveAsset", kind: "icon", dataUrl: png });
     const imageFilename = path.basename((image.result as { path: string }).path);
     const iconFilename = path.basename((icon.result as { path: string }).path);
-    assert.equal((await service.readAsset("achievement", imageFilename, true)).content.toString(), "thumbnail-cover");
-    assert.equal((await service.readAsset("achievement", iconFilename, true)).content.toString(), "thumbnail-icon");
+    const imagePreview = await service.readAsset("achievement", imageFilename, true);
+    const iconPreview = await service.readAsset("achievement", iconFilename, true);
+    assert.equal(imagePreview.content.toString(), "thumbnail-cover");
+    assert.equal(iconPreview.content.toString(), "thumbnail-icon");
+    assert.match(imagePreview.cacheControl, /immutable/);
+    assert.match(iconPreview.cacheControl, /immutable/);
     assert.deepEqual(thumbnailKinds, ["cover", "icon"]);
   } finally {
     service.dispose();
@@ -110,6 +114,7 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
   const png = Buffer.from("iVBORw0KGgo=", "base64");
   await writeFile(path.join(sourceDir, "one.png"), png);
   await writeFile(path.join(sourceDir, "duplicate.png"), png);
+  const thumbnailKinds: string[] = [];
   const service = await createDesktopDataService({
     dataDir,
     storageMode: "sqlite",
@@ -117,7 +122,10 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
     watchFiles: false,
     imageProcessor: {
       validate: () => ({ width: 200, height: 100, capturedAt: "2024-01-02T03:04:05.000Z", latitude: 22.3, longitude: 114.2 }),
-      thumbnail: () => Buffer.from("thumbnail"),
+      thumbnail: (_content, kind) => {
+        thumbnailKinds.push(kind);
+        return Buffer.from("thumbnail");
+      },
     },
   });
   try {
@@ -135,6 +143,10 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
     assert.equal(response.state.photoImportJobs[0].imported, 1);
     assert.equal(response.state.photoImportJobs[0].skipped, 1);
     const photo = response.state.photos[0];
+    const preview = await service.readAsset("photo", path.basename(photo.assetPath), true);
+    assert.equal(preview.content.toString(), "thumbnail");
+    assert.match(preview.cacheControl, /immutable/);
+    assert.deepEqual(thumbnailKinds, ["photo-grid"]);
     response = await service.execute({ type: "photo.delete", id: photo.id, version: response.state.version });
     assert.equal(response.state.photos.length, 0);
     await assert.rejects(() => access(path.join(dataDir, photo.assetPath)));

@@ -25,7 +25,7 @@ export type StorageMode = "yaml" | "sqlite";
 
 type ImageProcessor = {
   validate: (content: Buffer) => Promise<void | ImageMetadata> | void | ImageMetadata;
-  thumbnail: (content: Buffer, kind: "icon" | "cover") => Promise<Buffer> | Buffer;
+  thumbnail: (content: Buffer, kind: "icon" | "cover" | "photo-grid") => Promise<Buffer> | Buffer;
 };
 
 type ImageMetadata = { width: number; height: number; capturedAt?: string | null; latitude?: number | null; longitude?: number | null };
@@ -272,7 +272,9 @@ export async function createDesktopDataService(options: {
   });
   const storageMode = runtimeStorage.engine;
   const achievementThumbnailDir = path.join(dataDir, "cache", "achievement-thumbnails");
+  const photoThumbnailDir = path.join(dataDir, "cache", "photo-thumbnails");
   const mediaStore = new LocalMediaObjectStore(dataDir);
+  const pendingThumbnails = new Map<string, Promise<Buffer>>();
   type RuntimeStore = Awaited<ReturnType<typeof createStore>> | SqliteDataStore;
   let store: RuntimeStore = storageMode === "sqlite"
     ? await initializeSqliteStore(dataDir, backupRoot, runtimeStorage.databasePath)
@@ -293,12 +295,61 @@ export async function createDesktopDataService(options: {
     for (const listener of listeners) listener(state);
   }
 
+  async function cachedThumbnail(cachePath: string, objectKey: string, kind: "icon" | "cover" | "photo-grid", original?: Buffer) {
+    try {
+      return await readFile(cachePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const existing = pendingThumbnails.get(cachePath);
+    if (existing) return existing;
+    if (!options.imageProcessor) return original || mediaStore.read(objectKey);
+    const pending = (async () => {
+      const content = await options.imageProcessor!.thumbnail(original || await mediaStore.read(objectKey), kind);
+      await mkdir(path.dirname(cachePath), { recursive: true });
+      const temporaryPath = `${cachePath}.${process.pid}.tmp`;
+      try {
+        await writeFile(temporaryPath, content);
+        await rename(temporaryPath, cachePath);
+      } catch (error) {
+        await rm(temporaryPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      return content;
+    })();
+    pendingThumbnails.set(cachePath, pending);
+    try {
+      return await pending;
+    } finally {
+      pendingThumbnails.delete(cachePath);
+    }
+  }
+
+  function photoThumbnailPath(filename: string) {
+    return path.join(photoThumbnailDir, `${path.parse(filename).name}-grid-v2.jpg`);
+  }
+
+  function achievementThumbnailPath(filename: string) {
+    return path.join(achievementThumbnailDir, `${path.parse(filename).name}-crop-v4.jpg`);
+  }
+
   async function saveAchievementAsset(dataUrl: unknown, kind: unknown) {
     if (kind !== "icon" && kind !== "image") throw new ValidationError("图片用途无效");
     const { type, content } = await decodeImageDataUrl(dataUrl, "缺少图片内容", "仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
     const filename = `${kind}-${randomUUID()}.${type.extension}`;
     const objectKey = `uploads/achievements/${filename}`;
     await mediaStore.put(objectKey, content);
+    try {
+      if (options.imageProcessor) {
+        await cachedThumbnail(achievementThumbnailPath(filename), objectKey, kind === "icon" ? "icon" : "cover", content);
+      }
+    } catch (error) {
+      await Promise.all([
+        mediaStore.remove(objectKey).catch(() => undefined),
+        rm(achievementThumbnailPath(filename), { force: true }).catch(() => undefined),
+      ]);
+      throw error;
+    }
     return { path: objectKey };
   }
 
@@ -319,6 +370,7 @@ export async function createDesktopDataService(options: {
     const objectKey = `uploads/photos/${filename}`;
     await mediaStore.put(objectKey, content);
     try {
+      if (options.imageProcessor) await cachedThumbnail(photoThumbnailPath(filename), objectKey, "photo-grid", content);
       const finalLatitude = input.latitude ?? latitude;
       const finalLongitude = input.longitude ?? longitude;
       return await store.createPhoto({
@@ -332,6 +384,7 @@ export async function createDesktopDataService(options: {
       }, expectedVersion);
     } catch (error) {
       await mediaStore.remove(objectKey);
+      await rm(photoThumbnailPath(filename), { force: true }).catch(() => undefined);
       throw error;
     }
   }
@@ -390,6 +443,7 @@ export async function createDesktopDataService(options: {
       }
       objectKey = `uploads/photos/photo-${randomUUID()}.${metadata.type.extension}`;
       await mediaStore.put(objectKey, content);
+      if (options.imageProcessor) await cachedThumbnail(photoThumbnailPath(path.basename(objectKey)), objectKey, "photo-grid", content);
       await store.createPhoto({
         name: path.parse(item.sourceName).name.slice(0, 120) || "未命名图片",
         category: job.category,
@@ -408,7 +462,12 @@ export async function createDesktopDataService(options: {
       photoCreated = true;
       return await store.completePhotoImportItem(item.id, "imported", null, store.getState().version);
     } catch (error) {
-      if (objectKey && !photoCreated) await mediaStore.remove(objectKey).catch(() => undefined);
+      if (objectKey && !photoCreated) {
+        await Promise.all([
+          mediaStore.remove(objectKey).catch(() => undefined),
+          rm(photoThumbnailPath(path.basename(objectKey)), { force: true }).catch(() => undefined),
+        ]);
+      }
       const message = error instanceof Error ? error.message : "导入失败";
       return await store.completePhotoImportItem(item.id, "failed", message, store.getState().version);
     }
@@ -539,7 +598,10 @@ export async function createDesktopDataService(options: {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
         const photo = await store.deletePhoto(command.id, version);
         await mediaStore.remove(photo.assetPath);
-        await rm(path.join(dataDir, "cache", "photo-thumbnails", `${path.parse(photo.assetPath).name}-crop-v1.jpg`), { force: true });
+        await Promise.all([
+          rm(photoThumbnailPath(path.basename(photo.assetPath)), { force: true }),
+          rm(path.join(photoThumbnailDir, `${path.parse(photo.assetPath).name}-crop-v1.jpg`), { force: true }),
+        ]);
         result = photo;
         break;
       }
@@ -582,34 +644,16 @@ export async function createDesktopDataService(options: {
     if (kind === "photo") {
       if (!/^photo-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到照片");
       if (!thumbnail || !options.imageProcessor) return { content: await mediaStore.read(`uploads/photos/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
-      const thumbnailPath = path.join(dataDir, "cache", "photo-thumbnails", `${path.parse(filename).name}-crop-v1.jpg`);
-      try {
-        return { content: await readFile(thumbnailPath), contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        const original = await mediaStore.read(`uploads/photos/${filename}`);
-        const content = await options.imageProcessor.thumbnail(original, "cover");
-        await mkdir(path.dirname(thumbnailPath), { recursive: true });
-        await writeFile(thumbnailPath, content);
-        return { content, contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
-      }
+      const content = await cachedThumbnail(photoThumbnailPath(filename), `uploads/photos/${filename}`, "photo-grid");
+      return { content, contentType: "image/jpeg", cacheControl: "private, max-age=31536000, immutable" };
     }
     if (kind === "achievement") {
       if (!/^(icon|image)-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到图片");
       if (thumbnail) {
         if (!options.imageProcessor) return { content: await mediaStore.read(`uploads/achievements/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
         const thumbnailKind = filename.startsWith("icon-") ? "icon" : "cover";
-        const thumbnailPath = path.join(achievementThumbnailDir, `${path.parse(filename).name}-crop-v3.jpg`);
-        try {
-          return { content: await readFile(thumbnailPath), contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          const original = await mediaStore.read(`uploads/achievements/${filename}`);
-          const content = await options.imageProcessor.thumbnail(original, thumbnailKind);
-          await mkdir(achievementThumbnailDir, { recursive: true });
-          await writeFile(thumbnailPath, content);
-          return { content, contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
-        }
+        const content = await cachedThumbnail(achievementThumbnailPath(filename), `uploads/achievements/${filename}`, thumbnailKind);
+        return { content, contentType: "image/jpeg", cacheControl: "private, max-age=31536000, immutable" };
       }
       return { content: await mediaStore.read(`uploads/achievements/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
     }

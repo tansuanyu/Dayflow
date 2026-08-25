@@ -1,7 +1,8 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- achievement images are local user uploads served by Electron's private asset protocol */
 
-import { CSSProperties, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, FormEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
@@ -107,15 +108,133 @@ function defaultDraft(today: string, scheduled = false): TaskDraft {
 
 function achievementAssetUrl(assetPath: string, thumbnail = false): string {
   if (assetPath.startsWith("uploads/photos/")) return photoAssetUrl(assetPath, thumbnail);
-  return `dayflow-asset://achievement/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?thumbnail=crop-v3" : ""}`;
+  return `dayflow-asset://achievement/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?preview=crop-v4" : ""}`;
 }
 
 function photoAssetUrl(assetPath: string, thumbnail = false): string {
-  return `dayflow-asset://photo/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?thumbnail=crop-v1" : ""}`;
+  return `dayflow-asset://photo/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?preview=grid-v2" : ""}`;
 }
 
 function coverAssetUrl(assetPath: string): string {
   return `dayflow-asset://cover/${encodeURIComponent(assetPath.split("/").at(-1) || "")}`;
+}
+
+const loadedPreviewUrls = new Set<string>();
+
+const PreviewImage = memo(function PreviewImage({ src, alt, className = "", eager = false }: { src: string; alt: string; className?: string; eager?: boolean }) {
+  const [loadedSrc, setLoadedSrc] = useState(() => loadedPreviewUrls.has(src) ? src : "");
+  const loaded = loadedSrc === src || loadedPreviewUrls.has(src);
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={cn("asset-preview", loaded && "is-loaded", className)}
+      loading={eager ? "eager" : "lazy"}
+      decoding="async"
+      onLoad={() => {
+        loadedPreviewUrls.add(src);
+        setLoadedSrc(src);
+      }}
+    />
+  );
+});
+
+function useGridColumns(elementRef: { current: HTMLElement | null }, minimumColumnWidth: number, gap: number) {
+  const [measurement, setMeasurement] = useState({ columns: 1, width: 0 });
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      const columns = Math.max(1, Math.floor((width + gap) / (minimumColumnWidth + gap)));
+      setMeasurement((current) => current.columns === columns && current.width === width ? current : { columns, width });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [elementRef, gap, minimumColumnWidth]);
+  return measurement;
+}
+
+function WindowedGrid<T>({ items, className, minimumColumnWidth, gap, rowHeight, resetKey, getKey, renderItem }: { items: T[]; className: string; minimumColumnWidth: number; gap: number; rowHeight: number; resetKey?: string; getKey: (item: T) => string; renderItem: (item: T) => ReactNode }) {
+  const containerRef = useRef<HTMLElement | null>(null);
+  const { columns } = useGridColumns(containerRef, minimumColumnWidth, gap);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const rowCount = Math.ceil(items.length / columns);
+  const virtualizer = useWindowVirtualizer({
+    count: rowCount,
+    estimateSize: () => rowHeight + gap,
+    overscan: 4,
+    scrollMargin,
+  });
+  const previousResetKey = useRef(resetKey);
+  useEffect(() => {
+    const measure = () => setScrollMargin((containerRef.current?.getBoundingClientRect().top || 0) + window.scrollY);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [columns, items.length]);
+  useEffect(() => virtualizer.measure(), [columns, rowHeight, virtualizer]);
+  useEffect(() => {
+    if (previousResetKey.current !== resetKey) {
+      previousResetKey.current = resetKey;
+      virtualizer.scrollToIndex(0, { align: "start" });
+    }
+  }, [resetKey, virtualizer]);
+  return (
+    <section ref={containerRef} className={cn(className, "virtual-grid-canvas")} style={{ height: Math.max(0, virtualizer.getTotalSize() - gap) }}>
+      {virtualizer.getVirtualItems().map((virtualRow) => {
+        const start = virtualRow.index * columns;
+        const rowItems = items.slice(start, start + columns);
+        return (
+          <div
+            className="virtual-grid-row"
+            key={virtualRow.key}
+            style={{ height: rowHeight, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap, transform: `translateY(${virtualRow.start - scrollMargin}px)` }}
+          >
+            {rowItems.map((item) => <div className="virtual-grid-cell" key={getKey(item)}>{renderItem(item)}</div>)}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function ScrollableWindowedGrid<T>({ items, className, minimumColumnWidth, gap, rowHeight, resetKey, getKey, renderItem }: { items: T[]; className: string; minimumColumnWidth: number; gap: number; rowHeight: number; resetKey?: string; getKey: (item: T) => string; renderItem: (item: T) => ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const { columns } = useGridColumns(canvasRef, minimumColumnWidth, gap);
+  const rowCount = Math.ceil(items.length / columns);
+  // The virtualizer deliberately owns mutable scroll measurements outside React's memoization model.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight + gap,
+    overscan: 4,
+  });
+  useEffect(() => virtualizer.measure(), [columns, rowHeight, virtualizer]);
+  useEffect(() => scrollRef.current?.scrollTo({ top: 0 }), [resetKey]);
+  return (
+    <div ref={scrollRef} className={className}>
+      <div ref={canvasRef} className="virtual-grid-canvas" style={{ height: Math.max(0, virtualizer.getTotalSize() - gap) }}>
+        {virtualizer.getVirtualItems().map((virtualRow) => {
+          const start = virtualRow.index * columns;
+          const rowItems = items.slice(start, start + columns);
+          return (
+            <div
+              className="virtual-grid-row"
+              key={virtualRow.key}
+              style={{ height: rowHeight, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap, transform: `translateY(${virtualRow.start}px)` }}
+            >
+              {rowItems.map((item) => <div className="virtual-grid-cell" key={getKey(item)}>{renderItem(item)}</div>)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function viewFromHash(): View {
@@ -1869,12 +1988,34 @@ function photoTimeLabel(value: string | null) {
   }).format(new Date(value));
 }
 
+const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOpen }: { photo: Photo; reflectionCount: number; onOpen: (photo: Photo) => void }) {
+  return (
+    <button className="photo-card" onClick={() => onOpen(photo)}>
+      <div className="photo-card-image">
+        <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} eager />
+      </div>
+      <div className="photo-card-copy">
+        <span>{photo.category}</span>
+        <h3>{photo.name}</h3>
+        <small>
+          {photoTimeLabel(photo.capturedAt)} · {reflectionCount} 条感想
+        </small>
+      </div>
+    </button>
+  );
+});
+
 function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
-  const visible = photos.filter((photo) => category === "全部" || photo.category === category);
+  const visible = useMemo(() => photos.filter((photo) => category === "全部" || photo.category === category), [category, photos]);
+  const reflectionCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const reflection of reflections) counts.set(reflection.photoId, (counts.get(reflection.photoId) || 0) + 1);
+    return counts;
+  }, [reflections]);
   const latestJob = jobs[0];
   const startBatch = async () => {
     const directory = await onSelectDirectory();
@@ -1947,22 +2088,16 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
       {mode === "map" ? (
         <PhotoMap photos={visible} onOpen={onOpen} />
       ) : visible.length ? (
-        <section className="photo-grid">
-          {visible.map((photo) => (
-            <button className="photo-card" key={photo.id} onClick={() => onOpen(photo)}>
-              <div className="photo-card-image">
-                <img src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} loading="lazy" decoding="async" />
-              </div>
-              <div className="photo-card-copy">
-                <span>{photo.category}</span>
-                <h3>{photo.name}</h3>
-                <small>
-                  {photoTimeLabel(photo.capturedAt)} · {reflections.filter((item) => item.photoId === photo.id).length} 条感想
-                </small>
-              </div>
-            </button>
-          ))}
-        </section>
+        <WindowedGrid
+          items={visible}
+          className="photo-grid"
+          minimumColumnWidth={215}
+          gap={15}
+          rowHeight={245}
+          resetKey={category}
+          getKey={(photo) => photo.id}
+          renderItem={(photo) => <PhotoGridCard photo={photo} reflectionCount={reflectionCounts.get(photo.id) || 0} onOpen={onOpen} />}
+        />
       ) : (
         <section className="panel photo-empty">
           <span>▧</span>
@@ -2498,7 +2633,7 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
 
 function AchievementIcon({ achievement, preview, thumbnail = false }: { achievement?: Achievement; preview?: { type: "preset" | "upload"; value: string }; thumbnail?: boolean }) {
   const icon = preview || achievement?.icon || { type: "preset" as const, value: "🏆" };
-  return icon.type === "upload" ? <img src={icon.value.startsWith("data:") ? icon.value : achievementAssetUrl(icon.value, thumbnail)} alt="" loading={thumbnail ? "lazy" : undefined} decoding="async" /> : <span>{icon.value}</span>;
+  return icon.type === "upload" ? <PreviewImage src={icon.value.startsWith("data:") ? icon.value : achievementAssetUrl(icon.value, thumbnail)} alt="" eager={!thumbnail} /> : <span>{icon.value}</span>;
 }
 
 function AchievementsView({ state, onCreate, onView, onEdit, onToggle }: { state: AppState; onCreate: () => void; onView: (achievement: Achievement) => void; onEdit: (achievement: Achievement) => void; onToggle: (achievement: Achievement) => void }) {
@@ -2595,7 +2730,7 @@ function AchievementsView({ state, onCreate, onView, onEdit, onToggle }: { state
               >
                 {achievement.imagePath && (
                   <div className="achievement-cover">
-                    <img src={achievementAssetUrl(achievement.imagePath, true)} alt="" loading="lazy" decoding="async" />
+                    <PreviewImage src={achievementAssetUrl(achievement.imagePath, true)} alt="" />
                   </div>
                 )}
                 <div className="achievement-card-body">
@@ -2675,7 +2810,7 @@ function AchievementDetails({ achievement, onClose }: { achievement: Achievement
         </button>
         {achievement.imagePath && (
           <div className="achievement-detail-cover">
-            <img src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} />
+            <PreviewImage src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} eager />
           </div>
         )}
         <div className="achievement-detail-body">
@@ -2789,7 +2924,7 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
     if (!saved) setSaving(false);
   };
   const iconPreview = iconUpload ? { type: "upload" as const, value: iconUpload } : icon;
-  const imagePreview = imageUpload || (imagePath ? achievementAssetUrl(imagePath) : null);
+  const imagePreview = imageUpload || (imagePath ? achievementAssetUrl(imagePath, true) : null);
   const selectArchivedPhoto = (photo: Photo) => {
     setImagePath(photo.assetPath);
     setImageUpload(null);
@@ -2886,7 +3021,7 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
             )}
             {imagePreview ? (
               <div className="achievement-image-preview">
-                <img src={imagePreview} alt="成就展示预览" />
+                <PreviewImage src={imagePreview} alt="成就展示预览" eager />
                 <button
                   type="button"
                   onClick={() => {
@@ -2964,8 +3099,9 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
 function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { photos: Photo[]; selectedPath: string | null; onClose: () => void; onSelect: (photo: Photo) => void }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("全部");
-  const categories = [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN"));
-  const visible = photos.filter((photo) => (category === "全部" || photo.category === category) && (!query.trim() || `${photo.name} ${photo.category} ${photo.location}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visible = useMemo(() => photos.filter((photo) => (category === "全部" || photo.category === category) && (!normalizedQuery || `${photo.name} ${photo.category} ${photo.location}`.toLocaleLowerCase().includes(normalizedQuery))), [category, normalizedQuery, photos]);
   return (
     <div className="overlay achievement-photo-picker-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="achievement-photo-picker" role="dialog" aria-modal="true">
@@ -2987,17 +3123,23 @@ function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { p
             ))}
           </select>
         </div>
-        <div className="achievement-photo-picker-grid">
-          {visible.slice(0, 300).map((photo) => (
-            <button type="button" key={photo.id} className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
-              <img src={photoAssetUrl(photo.assetPath, true)} alt="" loading="lazy" />
+        <ScrollableWindowedGrid
+          items={visible}
+          className="achievement-photo-picker-grid"
+          minimumColumnWidth={125}
+          gap={10}
+          rowHeight={136}
+          resetKey={`${category}\u0000${normalizedQuery}`}
+          getKey={(photo) => photo.id}
+          renderItem={(photo) => (
+            <button type="button" className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
+              <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt="" eager />
               <span>{photo.name}</span>
               <small>{photo.category}</small>
             </button>
-          ))}
-        </div>
+          )}
+        />
         {!visible.length && <p className="photo-picker-empty">没有匹配的图片</p>}
-        {visible.length > 300 && <small className="photo-picker-limit">结果较多，仅显示前 300 张，请继续搜索或筛选类别。</small>}
       </section>
     </div>
   );

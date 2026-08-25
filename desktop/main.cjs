@@ -392,8 +392,8 @@ function configureDataProtocol() {
       if ((request.method !== "GET" && request.method !== "HEAD") || (kind !== "achievement" && kind !== "photo" && kind !== "cover") || !filename || filename.includes("/") || filename.includes("\\")) {
         return new Response("Not found", { status: 404 });
       }
-      const thumbnailVersion = url.searchParams.get("thumbnail");
-      const asset = await dataService.readAsset(kind, filename, thumbnailVersion === "1" || thumbnailVersion === "crop-v2" || thumbnailVersion === "crop-v3");
+      const previewVersion = url.searchParams.get("preview") || url.searchParams.get("thumbnail");
+      const asset = await dataService.readAsset(kind, filename, ["1", "crop-v1", "crop-v2", "crop-v3", "crop-v4", "grid-v2"].includes(previewVersion));
       return new Response(asset.content, { headers: { "Content-Type": asset.contentType, "Cache-Control": asset.cacheControl } });
     } catch (error) {
       const status = errorCode(error) === "NOT_FOUND" ? 404 : 500;

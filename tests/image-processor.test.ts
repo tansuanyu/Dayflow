@@ -5,7 +5,7 @@ import sharp from "sharp";
 
 const require = createRequire(import.meta.url);
 const { imageProcessor } = require("../desktop/image-processor.cjs") as {
-  imageProcessor: { validate(content: Buffer): Promise<{ width: number; height: number; capturedAt: string | null; latitude: number | null; longitude: number | null }>; thumbnail(content: Buffer, kind: "icon" | "cover"): Promise<Buffer> };
+  imageProcessor: { validate(content: Buffer): Promise<{ width: number; height: number; capturedAt: string | null; latitude: number | null; longitude: number | null }>; thumbnail(content: Buffer, kind: "icon" | "cover" | "photo-grid"): Promise<Buffer> };
 };
 
 test("photo inspection extracts EXIF capture time", async () => {
@@ -48,4 +48,13 @@ test("achievement thumbnail applies EXIF orientation before center cropping", as
   const right = pixelAt(Math.floor(info.width * 0.85), Math.floor(info.height / 2));
   assert.ok(left[2] > left[0], `expected blue on the left, received ${left.join(",")}`);
   assert.ok(right[0] > right[2], `expected red on the right, received ${right.join(",")}`);
+});
+
+test("photo grid thumbnail is bounded to a 4:3 preview", async () => {
+  const source = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: "#167d72" } }).jpeg().toBuffer();
+  const thumbnail = await imageProcessor.thumbnail(source, "photo-grid");
+  const metadata = await sharp(thumbnail).metadata();
+  assert.equal(metadata.width, 640);
+  assert.equal(metadata.height, 480);
+  assert.equal(metadata.format, "jpeg");
 });
