@@ -26,6 +26,7 @@
     "desktop": "npm run build:ipc && electron desktop/main.cjs",
     "stop": "node scripts/stop-dayflow.mjs",
     "task": "tsx scripts/task-cli.ts",
+    "db:dry-run": "tsx scripts/database-dry-run.ts",
     "validate:data": "tsx scripts/task-cli.ts validate --json",
     "test": "node --import tsx --test tests/*.test.ts",
     "lint": "eslint ."

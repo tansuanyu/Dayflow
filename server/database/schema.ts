@@ -153,4 +153,61 @@ END;
 
 export const dayflowMigrations: readonly DatabaseMigration[] = [
   { version: 1, name: "initial_core_schema", sql: initialSchema },
+  {
+    version: 2,
+    name: "preserve_document_order",
+    sql: `
+      ALTER TABLE projects ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE projects SET position = rowid - 1;
+      CREATE INDEX projects_position_idx ON projects(position);
+
+      ALTER TABLE tasks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE tasks SET position = rowid - 1;
+      CREATE INDEX tasks_position_idx ON tasks(position);
+
+      ALTER TABLE task_tags ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE task_tags AS target
+        SET position = (
+          SELECT COUNT(*) - 1 FROM task_tags AS source
+          WHERE source.task_id = target.task_id AND source.tag <= target.tag
+        );
+
+      ALTER TABLE history_events ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE history_events SET position = rowid - 1;
+      CREATE INDEX history_events_position_idx ON history_events(position);
+
+      ALTER TABLE achievements ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      UPDATE achievements SET position = rowid - 1;
+      CREATE INDEX achievements_position_idx ON achievements(position);
+    `,
+  },
+  {
+    version: 3,
+    name: "preserve_repeated_task_metadata",
+    sql: `
+      CREATE TABLE task_tags_next (
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON UPDATE CASCADE ON DELETE CASCADE,
+        tag TEXT NOT NULL CHECK (length(trim(tag)) BETWEEN 1 AND 32),
+        position INTEGER NOT NULL CHECK (position >= 0),
+        PRIMARY KEY (task_id, position)
+      ) STRICT, WITHOUT ROWID;
+      INSERT INTO task_tags_next (task_id, tag, position)
+        SELECT task_id, tag, position FROM task_tags;
+      DROP TABLE task_tags;
+      ALTER TABLE task_tags_next RENAME TO task_tags;
+      CREATE INDEX task_tags_tag_idx ON task_tags(tag);
+
+      CREATE TABLE recurrence_weekdays_next (
+        task_id TEXT NOT NULL REFERENCES recurrence_rules(task_id) ON UPDATE CASCADE ON DELETE CASCADE,
+        weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+        position INTEGER NOT NULL CHECK (position >= 0),
+        PRIMARY KEY (task_id, position)
+      ) STRICT, WITHOUT ROWID;
+      INSERT INTO recurrence_weekdays_next (task_id, weekday, position)
+        SELECT task_id, weekday, weekday - 1 FROM recurrence_weekdays;
+      DROP TABLE recurrence_weekdays;
+      ALTER TABLE recurrence_weekdays_next RENAME TO recurrence_weekdays;
+      CREATE INDEX recurrence_weekdays_value_idx ON recurrence_weekdays(task_id, weekday);
+    `,
+  },
 ];

@@ -23,7 +23,7 @@ import {
   todayInTimezone,
 } from "../shared/model";
 
-function resolveDefaultDataDir(): string {
+export function resolveDefaultDataDir(): string {
   if (process.env.DAYFLOW_DATA_DIR) return path.resolve(process.env.DAYFLOW_DATA_DIR);
   const appDataDirectory = process.env.APPDATA ? path.join(process.env.APPDATA, "Dayflow", "data") : null;
   if (appDataDirectory && existsSync(path.join(appDataDirectory, "settings.yaml"))) return appDataDirectory;
@@ -32,13 +32,14 @@ function resolveDefaultDataDir(): string {
 
 const defaultDataDir = resolveDefaultDataDir();
 
-type Documents = {
+export type DayflowDocuments = {
   tasks: { schemaVersion: 1; tasks: Task[] };
   projects: { schemaVersion: 1; projects: Project[] };
   settings: { schemaVersion: 1; timezone: string; weekStartsOn: "monday"; backupLimit: number; themeColor: string; closeBehavior: "ask" | "tray" | "quit"; coverBackgroundPath: string | null; coverBackgroundMode: "image" | "wallpaper_engine" };
   history: { schemaVersion: 1; events: HistoryEvent[] };
   achievements: { schemaVersion: 1; achievements: Achievement[] };
 };
+type Documents = DayflowDocuments;
 const documentFilenames: Record<keyof Documents, string> = {
   tasks: "tasks.yaml",
   projects: "projects.yaml",
@@ -58,7 +59,7 @@ function formatIssue(error: unknown): string[] {
   return [error instanceof Error ? error.message : String(error)];
 }
 
-function validateDocuments(raw: Record<keyof Documents, string>): Documents {
+export function parseDayflowDocuments(raw: Record<keyof Documents, string>): Documents {
   const docs: Documents = {
     tasks: tasksDocumentSchema.parse(parse(raw.tasks)),
     projects: projectsDocumentSchema.parse(parse(raw.projects)),
@@ -115,8 +116,13 @@ async function assertDirectoryHasNoLinks(root: string, directory = root): Promis
 
 export async function validateDataDirectory(directory: string) {
   const raw = await readRawDirectory(path.resolve(directory));
-  validateDocuments(raw);
+  parseDayflowDocuments(raw);
   return { valid: true as const, version: versionFor(raw) };
+}
+
+export async function readValidatedDataDirectory(directory: string) {
+  const raw = await readRawDirectory(path.resolve(directory));
+  return { documents: parseDayflowDocuments(raw), version: versionFor(raw) };
 }
 
 function versionFor(raw: Record<keyof Documents, string>): string {
@@ -200,7 +206,7 @@ export class DataStore {
   private async load(initial: boolean) {
     try {
       const raw = await this.readRaw();
-      const docs = validateDocuments(raw);
+      const docs = parseDayflowDocuments(raw);
       const nextVersion = versionFor(raw);
       const changed = this.version !== nextVersion || this.validationErrors.length > 0;
       this.docs = docs;
@@ -268,7 +274,7 @@ export class DataStore {
       this.assertVersion(expectedVersion);
       const draft = structuredClone(this.docs);
       const result = operation(draft);
-      validateDocuments({
+      parseDayflowDocuments({
         tasks: stringify(draft.tasks),
         projects: stringify(draft.projects),
         settings: stringify(draft.settings),

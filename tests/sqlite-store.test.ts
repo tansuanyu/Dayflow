@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { completionNoteFor, occurrenceOutcome } from "../shared/model";
+import { createSqliteStore, type SqliteDataStore } from "../server/database";
+import { ConflictError, ValidationError } from "../server/store";
+
+async function isolatedStore(): Promise<{ root: string; store: SqliteDataStore }> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-sqlite-store-"));
+  const yamlDirectory = path.join(root, "yaml");
+  await cp(path.resolve("data"), yamlDirectory, { recursive: true, filter: (source) => !source.includes("backups") && !source.includes("cache") && !source.includes("uploads") });
+  const store = await createSqliteStore({ databasePath: path.join(root, "dayflow.sqlite3"), importYamlDirectory: yamlDirectory });
+  return { root, store };
+}
+
+async function dispose(fixture: { root: string; store: SqliteDataStore }) {
+  fixture.store.dispose();
+  await rm(fixture.root, { recursive: true, force: true });
+}
+
+test("SQLite 仓储创建、更新、完成和恢复普通任务", async () => {
+  const fixture = await isolatedStore();
+  try {
+    const initial = fixture.store.getState();
+    let notifications = 0;
+    fixture.store.subscribe(() => { notifications += 1; });
+    const created = await fixture.store.createTask({ title: "SQLite 普通任务", tags: ["数据库"], scheduledDate: "2026-08-25" }, initial.version);
+    let state = fixture.store.getState();
+    assert.equal(state.tasks[0].id, created.id);
+    assert.equal(state.history.at(-1)?.action, "created");
+    assert.equal(notifications, 1);
+
+    const updated = await fixture.store.updateTask(created.id, { title: "SQLite 已更新任务", priority: "high", tags: ["数据库", "测试"] }, state.version);
+    assert.equal(updated.createdAt, created.createdAt);
+    state = fixture.store.getState();
+    assert.deepEqual(state.tasks.find((task) => task.id === created.id)?.tags, ["数据库", "测试"]);
+
+    await fixture.store.taskAction(created.id, "complete", undefined, state.version, "事务完成说明");
+    state = fixture.store.getState();
+    const completed = state.tasks.find((task) => task.id === created.id)!;
+    assert.equal(completed.status, "completed");
+    assert.equal(completionNoteFor(completed, state.history, "2026-08-25"), "事务完成说明");
+
+    await fixture.store.taskAction(created.id, "reopen", undefined, state.version);
+    assert.equal(fixture.store.getState().tasks.find((task) => task.id === created.id)?.status, "active");
+    await assert.rejects(() => fixture.store.updateTask(created.id, { priority: "low" }, initial.version), ConflictError);
+  } finally {
+    await dispose(fixture);
+  }
+});
+
+test("SQLite 仓储按实例追加周期完成、跳过和恢复事件", async () => {
+  const fixture = await isolatedStore();
+  try {
+    let state = fixture.store.getState();
+    const task = await fixture.store.createTask({
+      title: "SQLite 周期任务",
+      tags: ["重复标签", "重复标签"],
+      recurrence: { type: "daily", interval: 1, startDate: "2026-08-25", endDate: null, weekdays: [1, 1], monthDay: null, missedPolicy: "merge" },
+    }, state.version);
+    state = fixture.store.getState();
+    assert.deepEqual(state.tasks.find((item) => item.id === task.id)?.tags, ["重复标签", "重复标签"]);
+    assert.deepEqual(state.tasks.find((item) => item.id === task.id)?.recurrence?.weekdays, [1, 1]);
+    await fixture.store.taskAction(task.id, "complete", "2026-08-25", state.version, "完成周期实例");
+    state = fixture.store.getState();
+    assert.equal(occurrenceOutcome(state.history, task.id, "2026-08-25"), "completed");
+    await assert.rejects(() => fixture.store.taskAction(task.id, "complete", "2026-08-25", state.version), ValidationError);
+    await fixture.store.taskAction(task.id, "reopen", "2026-08-25", state.version);
+    state = fixture.store.getState();
+    assert.equal(occurrenceOutcome(state.history, task.id, "2026-08-25"), null);
+    await fixture.store.taskAction(task.id, "skip", "2026-08-25", state.version);
+    assert.equal(occurrenceOutcome(fixture.store.getState().history, task.id, "2026-08-25"), "skipped");
+  } finally {
+    await dispose(fixture);
+  }
+});
+
+test("SQLite 仓储维护项目、设置和成就", async () => {
+  const fixture = await isolatedStore();
+  try {
+    let state = fixture.store.getState();
+    const project = await fixture.store.createProject({ name: "SQLite 项目", color: "#2563eb" }, state.version);
+    state = fixture.store.getState();
+    await fixture.store.updateProject(project.id, { description: "项目说明" }, state.version);
+    state = fixture.store.getState();
+    await fixture.store.setThemeColor("#7c3aed", state.version);
+    state = fixture.store.getState();
+    await fixture.store.setCloseBehavior("tray", state.version);
+    state = fixture.store.getState();
+    await fixture.store.setCoverBackground(null, "wallpaper_engine", state.version);
+    state = fixture.store.getState();
+    assert.equal(state.settings.themeColor, "#7c3aed");
+    assert.equal(state.settings.closeBehavior, "tray");
+    assert.equal(state.settings.coverBackgroundMode, "wallpaper_engine");
+
+    const achievement = await fixture.store.createAchievement({ name: "SQLite 成就", condition: "完成数据库测试", experience: 300 }, state.version);
+    state = fixture.store.getState();
+    assert.equal(state.achievements[0].id, achievement.id);
+    await fixture.store.setAchievementStatus(achievement.id, "achieved", state.version);
+    state = fixture.store.getState();
+    assert.equal(state.achievements.find((item) => item.id === achievement.id)?.status, "achieved");
+    await fixture.store.deleteAchievement(achievement.id, state.version);
+    state = fixture.store.getState();
+    await fixture.store.deleteProject(project.id, state.version);
+    assert.equal((await fixture.store.validate()).valid, true);
+  } finally {
+    await dispose(fixture);
+  }
+});
+
+test("SQLite 批量操作失败时不会留下部分任务或历史事件", async () => {
+  const fixture = await isolatedStore();
+  try {
+    let state = fixture.store.getState();
+    const first = await fixture.store.createTask({ title: "批量任务一" }, state.version);
+    state = fixture.store.getState();
+    const second = await fixture.store.createTask({ title: "批量任务二" }, state.version);
+    state = fixture.store.getState();
+    await fixture.store.taskAction(second.id, "complete", undefined, state.version);
+    state = fixture.store.getState();
+    const versionBeforeBatch = state.version;
+    const historyBeforeBatch = state.history.length;
+    await assert.rejects(() => fixture.store.batch([first.id, second.id], "complete", undefined, undefined, state.version), ValidationError);
+    state = fixture.store.getState();
+    assert.equal(state.version, versionBeforeBatch);
+    assert.equal(state.history.length, historyBeforeBatch);
+    assert.equal(state.tasks.find((task) => task.id === first.id)?.status, "active");
+  } finally {
+    await dispose(fixture);
+  }
+});

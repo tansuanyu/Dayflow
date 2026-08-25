@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,9 +8,12 @@ import {
   DatabaseRevisionConflictError,
   applyDatabaseMigrations,
   dayflowMigrations,
+  importYamlDirectoryToDatabase,
   openDayflowDatabase,
+  readAppStateFromDatabase,
   type DatabaseMigration,
 } from "../server/database";
+import { readValidatedDataDirectory } from "../server/store";
 
 async function temporaryDatabase() {
   const directory = await mkdtemp(path.join(os.tmpdir(), "dayflow-database-"));
@@ -21,7 +24,7 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
   const fixture = await temporaryDatabase();
   const database = openDayflowDatabase({ path: fixture.filename });
   try {
-    assert.equal(database.schemaVersion, 1);
+    assert.equal(database.schemaVersion, 3);
     assert.equal(database.version, "db:0");
     const tables = database.connection.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as { name: string }[];
     assert.deepEqual(tables.map((row) => row.name), [
@@ -52,8 +55,8 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
 test("数据库迁移可重复执行并拒绝被改写的历史迁移", () => {
   const connection = new DatabaseSync(":memory:");
   try {
-    assert.equal(applyDatabaseMigrations(connection), 1);
-    assert.equal(applyDatabaseMigrations(connection), 1);
+    assert.equal(applyDatabaseMigrations(connection), 3);
+    assert.equal(applyDatabaseMigrations(connection), 3);
     const changed: DatabaseMigration[] = [{ ...dayflowMigrations[0], sql: `${dayflowMigrations[0].sql}\nSELECT 1;` }];
     assert.throws(() => applyDatabaseMigrations(connection, changed), /迁移 1 与程序内置定义不一致/);
   } finally {
@@ -83,11 +86,45 @@ test("只读连接验证已有 schema 且不会执行写迁移", async () => {
   writable.close();
   const readOnly = openDayflowDatabase({ path: fixture.filename, readOnly: true });
   try {
-    assert.equal(readOnly.schemaVersion, 1);
+    assert.equal(readOnly.schemaVersion, 3);
     assert.equal(readOnly.version, "db:0");
     assert.throws(() => readOnly.connection.exec("INSERT INTO projects (id, name, description, color, status, created_at, updated_at) VALUES ('x', 'x', '', '#167d72', 'active', 'x', 'x')"), /read.?only/i);
   } finally {
     readOnly.close();
+    await rm(fixture.directory, { recursive: true, force: true });
+  }
+});
+
+test("合法 YAML 可事务迁移并与源文档逐字段逐顺序对账", async () => {
+  const fixture = await temporaryDatabase();
+  const yamlDirectory = path.join(fixture.directory, "yaml");
+  await cp(path.resolve("data"), yamlDirectory, { recursive: true, filter: (source) => !source.includes("backups") && !source.includes("cache") && !source.includes("uploads") });
+  const source = await readValidatedDataDirectory(yamlDirectory);
+  const database = openDayflowDatabase({ path: fixture.filename });
+  try {
+    const imported = await importYamlDirectoryToDatabase(yamlDirectory, database);
+    assert.equal(imported.status, "imported");
+    assert.equal(imported.yamlVersion, source.version);
+    assert.equal(database.revision, 1);
+    const state = readAppStateFromDatabase(database);
+    assert.deepEqual({
+      tasks: state.tasks,
+      projects: state.projects,
+      settings: state.settings,
+      history: state.history,
+      achievements: state.achievements,
+    }, {
+      tasks: source.documents.tasks.tasks,
+      projects: source.documents.projects.projects,
+      settings: source.documents.settings,
+      history: source.documents.history.events,
+      achievements: source.documents.achievements.achievements,
+    });
+    const repeated = await importYamlDirectoryToDatabase(yamlDirectory, database);
+    assert.equal(repeated.status, "already_imported");
+    assert.equal(database.revision, 1);
+  } finally {
+    database.close();
     await rm(fixture.directory, { recursive: true, force: true });
   }
 });

@@ -4,3 +4,7 @@ export { applyDatabaseMigrations, databaseSchemaVersion, verifyAppliedDatabaseMi
 export { dayflowMigrations } from "./schema";
 export type { DatabaseMigration } from "./schema";
 export { withImmediateTransaction } from "./transaction";
+export { readAppStateFromDatabase, readDatabaseSnapshot, validateDatabaseState } from "./state";
+export type { DatabaseSnapshot } from "./state";
+export { importYamlDirectoryToDatabase } from "./yaml-import";
+export { createSqliteStore, SqliteDataStore } from "./store";
