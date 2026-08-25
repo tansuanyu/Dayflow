@@ -126,16 +126,16 @@ async function createFullBackup(dataDir: string, backupRoot: string, version: st
   const { name, directory } = await availableBackupPath(backupRoot);
   const temporary = path.join(backupRoot, `.creating-${process.pid}-${Date.now()}`);
   try {
-    await cp(dataDir, temporary, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-      filter: (sourcePath) => {
-        const relative = path.relative(dataDir, sourcePath);
-        const firstSegment = relative.split(path.sep)[0];
-        return firstSegment !== "backups" && firstSegment !== "cache";
-      },
-    });
+    await mkdir(temporary, { recursive: false });
+    const entries = await readdir(dataDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === "backups" || entry.name === "cache") continue;
+      await cp(path.join(dataDir, entry.name), path.join(temporary, entry.name), {
+        recursive: entry.isDirectory(),
+        errorOnExist: true,
+        force: false,
+      });
+    }
     const createdAt = new Date().toISOString();
     await writeFile(path.join(temporary, "manifest.json"), `${JSON.stringify({ format: 1, storage: "yaml", createdAt, version, files: requiredDataFiles }, null, 2)}\n`, "utf8");
     await rename(temporary, directory);

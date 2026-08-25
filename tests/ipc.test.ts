@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, cp, lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createDesktopDataService, errorCode } from "../desktop/data-ipc";
@@ -121,6 +121,24 @@ test("完整备份复制 YAML 与上传资源，但不嵌套缓存和滚动备�
     assert.equal(JSON.parse(await readFile(path.join(result.directory, "manifest.json"), "utf8")).version, initialVersion);
     await assert.rejects(() => access(path.join(result.directory, "cache", "ignored.txt")));
     await assert.rejects(() => access(path.join(result.directory, "backups", "ignored.yaml")));
+  } finally {
+    service.dispose();
+  }
+});
+
+test("完整备份可以读取 Junction 数据根目录但仍复制实际内容", { skip: process.platform !== "win32" }, async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-junction-backup-"));
+  const sourceDataDir = path.join(temporaryRoot, "source-data");
+  const linkedDataDir = path.join(temporaryRoot, "linked-data");
+  const backupRoot = path.join(temporaryRoot, "snapshots");
+  await cp(path.resolve("resources", "default-data"), sourceDataDir, { recursive: true });
+  await symlink(sourceDataDir, linkedDataDir, "junction");
+  const service = await createDesktopDataService({ dataDir: linkedDataDir, backupRoot, watchFiles: false });
+  try {
+    const response = await service.execute({ type: "maintenance.createBackup", version: service.getState().version });
+    const directory = (response.result as { directory: string }).directory;
+    await access(path.join(directory, "tasks.yaml"));
+    assert.equal((await lstat(path.join(directory, "tasks.yaml"))).isSymbolicLink(), false);
   } finally {
     service.dispose();
   }
