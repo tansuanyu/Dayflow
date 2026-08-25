@@ -44,6 +44,8 @@ next-env.d.ts
 /work/
 /data/backups/
 /data/*.yaml
+/data/*.sqlite3*
+/data/storage.json
 /data/cache/
 /data/uploads/
 /.obsidian/
