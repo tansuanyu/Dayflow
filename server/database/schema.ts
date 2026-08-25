@@ -1,0 +1,156 @@
+export type DatabaseMigration = Readonly<{
+  version: number;
+  name: string;
+  sql: string;
+}>;
+
+const initialSchema = `
+CREATE TABLE app_meta (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  migrated_from_yaml_version TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+
+INSERT INTO app_meta (id) VALUES (1);
+
+CREATE TABLE settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  timezone TEXT NOT NULL,
+  week_starts_on TEXT NOT NULL CHECK (week_starts_on = 'monday'),
+  backup_limit INTEGER NOT NULL CHECK (backup_limit BETWEEN 1 AND 100),
+  theme_color TEXT NOT NULL CHECK (length(theme_color) = 7 AND substr(theme_color, 1, 1) = '#'),
+  close_behavior TEXT NOT NULL CHECK (close_behavior IN ('ask', 'tray', 'quit')),
+  cover_background_path TEXT,
+  cover_background_mode TEXT NOT NULL CHECK (cover_background_mode IN ('image', 'wallpaper_engine')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+
+INSERT INTO settings (
+  id,
+  timezone,
+  week_starts_on,
+  backup_limit,
+  theme_color,
+  close_behavior,
+  cover_background_path,
+  cover_background_mode
+) VALUES (1, 'Asia/Shanghai', 'monday', 20, '#167d72', 'ask', NULL, 'image');
+
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 80),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 1000),
+  color TEXT NOT NULL CHECK (length(color) = 7 AND substr(color, 1, 1) = '#'),
+  status TEXT NOT NULL CHECK (status IN ('active', 'archived')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 160),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
+  project_id TEXT REFERENCES projects(id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+  priority TEXT NOT NULL CHECK (priority IN ('low', 'medium', 'high', 'urgent')),
+  status TEXT NOT NULL CHECK (status IN ('active', 'completed', 'archived')),
+  scheduled_date TEXT CHECK (scheduled_date IS NULL OR length(scheduled_date) = 10),
+  due_date TEXT CHECK (due_date IS NULL OR length(due_date) = 10),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_at TEXT
+) STRICT;
+
+CREATE INDEX tasks_project_id_idx ON tasks(project_id);
+CREATE INDEX tasks_status_scheduled_date_idx ON tasks(status, scheduled_date);
+CREATE INDEX tasks_status_due_date_idx ON tasks(status, due_date);
+
+CREATE TABLE task_tags (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON UPDATE CASCADE ON DELETE CASCADE,
+  tag TEXT NOT NULL CHECK (length(trim(tag)) BETWEEN 1 AND 32),
+  PRIMARY KEY (task_id, tag)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX task_tags_tag_idx ON task_tags(tag);
+
+CREATE TABLE recurrence_rules (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON UPDATE CASCADE ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('daily', 'weekly', 'monthly')),
+  interval INTEGER NOT NULL CHECK (interval BETWEEN 1 AND 365),
+  start_date TEXT NOT NULL CHECK (length(start_date) = 10),
+  end_date TEXT CHECK (end_date IS NULL OR (length(end_date) = 10 AND end_date >= start_date)),
+  month_day INTEGER CHECK (month_day IS NULL OR month_day BETWEEN 1 AND 31),
+  missed_policy TEXT CHECK (missed_policy IS NULL OR missed_policy IN ('carry', 'merge', 'on_date'))
+) STRICT;
+
+CREATE TABLE recurrence_weekdays (
+  task_id TEXT NOT NULL REFERENCES recurrence_rules(task_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  weekday INTEGER NOT NULL CHECK (weekday BETWEEN 1 AND 7),
+  PRIMARY KEY (task_id, weekday)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE history_events (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('completed', 'skipped', 'reopened', 'created', 'updated', 'archived', 'deleted')),
+  occurrence_date TEXT CHECK (occurrence_date IS NULL OR length(occurrence_date) = 10),
+  at TEXT NOT NULL,
+  details_json TEXT CHECK (details_json IS NULL OR json_valid(details_json))
+) STRICT;
+
+CREATE INDEX history_events_task_occurrence_idx ON history_events(task_id, occurrence_date, at);
+CREATE INDEX history_events_at_idx ON history_events(at);
+
+CREATE TABLE achievements (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 100),
+  condition TEXT NOT NULL CHECK (length(trim(condition)) BETWEEN 1 AND 1000),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 3000),
+  experience INTEGER NOT NULL CHECK (experience BETWEEN 1 AND 10000),
+  icon_type TEXT NOT NULL CHECK (icon_type IN ('preset', 'upload')),
+  icon_value TEXT NOT NULL CHECK (length(trim(icon_value)) BETWEEN 1 AND 300),
+  image_path TEXT,
+  status TEXT NOT NULL CHECK (status IN ('locked', 'achieved')),
+  achieved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (
+    (status = 'locked' AND achieved_at IS NULL)
+    OR (status = 'achieved' AND achieved_at IS NOT NULL)
+  )
+) STRICT;
+
+CREATE INDEX achievements_status_achieved_at_idx ON achievements(status, achieved_at);
+
+CREATE TRIGGER recurrence_rules_reject_completed_task
+BEFORE INSERT ON recurrence_rules
+WHEN (SELECT status FROM tasks WHERE id = NEW.task_id) = 'completed'
+BEGIN
+  SELECT RAISE(ABORT, '周期任务不能整体标记为完成');
+END;
+
+CREATE TRIGGER tasks_reject_completed_recurrence
+BEFORE UPDATE OF status ON tasks
+WHEN NEW.status = 'completed'
+  AND EXISTS (SELECT 1 FROM recurrence_rules WHERE task_id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, '周期任务不能整体标记为完成');
+END;
+
+CREATE TRIGGER history_events_reject_update
+BEFORE UPDATE ON history_events
+BEGIN
+  SELECT RAISE(ABORT, '历史事件只能追加');
+END;
+
+CREATE TRIGGER history_events_reject_delete
+BEFORE DELETE ON history_events
+BEGIN
+  SELECT RAISE(ABORT, '历史事件只能追加');
+END;
+`;
+
+export const dayflowMigrations: readonly DatabaseMigration[] = [
+  { version: 1, name: "initial_core_schema", sql: initialSchema },
+];
