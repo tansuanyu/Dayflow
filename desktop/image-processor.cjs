@@ -9,6 +9,7 @@ const imageProcessor = {
     if (!metadata.width || !metadata.height || metadata.width * metadata.height > maximumInputPixels) {
       throw new Error("image dimensions invalid");
     }
+    return { width: metadata.width, height: metadata.height };
   },
 
   async thumbnail(content, kind) {

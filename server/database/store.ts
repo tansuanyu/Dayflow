@@ -5,6 +5,8 @@ import {
   isIsoDate,
   occurrenceOutcome,
   occursOn,
+  photoReflectionSchema,
+  photoSchema,
   projectSchema,
   settingsDocumentSchema,
   taskSchema,
@@ -12,6 +14,7 @@ import {
   type Achievement,
   type AppState,
   type HistoryEvent,
+  type Photo,
   type Project,
   type Settings,
   type Task,
@@ -37,7 +40,7 @@ function completionDetails(completionNote?: string): Record<string, unknown> | u
 
 function validateAchievementAssetPaths(achievement: Achievement) {
   if (achievement.icon.type === "upload" && !/^uploads\/achievements\/[a-zA-Z0-9._-]+$/.test(achievement.icon.value)) throw new ValidationError("成就上传图标路径无效");
-  if (achievement.imagePath && !/^uploads\/achievements\/[a-zA-Z0-9._-]+$/.test(achievement.imagePath)) throw new ValidationError("成就图片路径无效");
+  if (achievement.imagePath && !/^uploads\/(achievements|photos)\/[a-zA-Z0-9._-]+$/.test(achievement.imagePath)) throw new ValidationError("成就图片路径无效");
   return achievement;
 }
 
@@ -45,7 +48,7 @@ function historyEvent(taskId: string, action: HistoryEvent["action"], occurrence
   return { id: `evt_${randomUUID()}`, taskId, action, occurrenceDate, at: new Date().toISOString(), ...(details ? { details } : {}) };
 }
 
-function nextPosition(connection: DatabaseSync, table: "projects" | "history_events"): number {
+function nextPosition(connection: DatabaseSync, table: "projects" | "history_events" | "photos"): number {
   const row = connection.prepare(`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM ${table}`).get() as { position: number };
   return row.position;
 }
@@ -419,6 +422,91 @@ export class SqliteDataStore {
       connection.prepare("DELETE FROM achievements WHERE id = ?").run(id);
       connection.prepare("UPDATE achievements SET position = position - 1 WHERE position > ?").run(row.position);
       return achievement;
+    });
+  }
+
+  createPhoto(
+    input: Pick<Photo, "name" | "category" | "assetPath" | "sha256" | "mimeType" | "byteSize" | "width" | "height" | "capturedAt" | "location"> & { captureThought?: string },
+    expectedVersion?: string,
+  ) {
+    return this.mutate(expectedVersion, (connection) => {
+      if (!/^uploads\/photos\/[a-zA-Z0-9._-]+$/.test(input.assetPath)) throw new ValidationError("照片对象路径无效");
+      const existing = connection.prepare("SELECT id FROM photos WHERE sha256 = ?").get(input.sha256) as { id: string } | undefined;
+      if (existing) throw new ConflictError("这张图片已经在图片档案中");
+      const now = new Date().toISOString();
+      const photo = photoSchema.parse({
+        id: `photo_${randomUUID()}`,
+        ...input,
+        category: input.category.trim() || "未分类",
+        location: input.location.trim(),
+        createdAt: now,
+        updatedAt: now,
+      });
+      connection.prepare(`
+        INSERT INTO photos (id, name, category, asset_path, sha256, mime_type, byte_size, width, height, captured_at, location, created_at, updated_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(photo.id, photo.name, photo.category, photo.assetPath, photo.sha256, photo.mimeType, photo.byteSize, photo.width, photo.height, photo.capturedAt, photo.location, photo.createdAt, photo.updatedAt, nextPosition(connection, "photos"));
+      const reflection = photoReflectionSchema.parse({
+        id: `photo_reflection_${randomUUID()}`,
+        photoId: photo.id,
+        kind: "capture",
+        content: input.captureThought?.trim() || "",
+        reflectedAt: photo.capturedAt || now,
+        createdAt: now,
+      });
+      connection.prepare(`
+        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, 0)
+      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt);
+      return photo;
+    });
+  }
+
+  updatePhoto(id: string, input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const current = readDatabaseSnapshot(connection).photos.find((photo) => photo.id === id);
+      if (!current) throw new NotFoundError("未找到照片");
+      const photo = photoSchema.parse({
+        ...current,
+        ...input,
+        id: current.id,
+        assetPath: current.assetPath,
+        sha256: current.sha256,
+        mimeType: current.mimeType,
+        byteSize: current.byteSize,
+        width: current.width,
+        height: current.height,
+        category: input.category === undefined ? current.category : input.category.trim() || "未分类",
+        location: input.location === undefined ? current.location : input.location.trim(),
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      });
+      connection.prepare("UPDATE photos SET name = ?, category = ?, captured_at = ?, location = ?, updated_at = ? WHERE id = ?")
+        .run(photo.name, photo.category, photo.capturedAt, photo.location, photo.updatedAt, photo.id);
+      if (input.capturedAt !== undefined) connection.prepare("UPDATE photo_reflections SET reflected_at = ? WHERE photo_id = ? AND kind = 'capture'").run(photo.capturedAt || photo.createdAt, photo.id);
+      return photo;
+    });
+  }
+
+  addPhotoReflection(photoId: string, content: string, reflectedAt: string | undefined, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      if (!connection.prepare("SELECT 1 FROM photos WHERE id = ?").get(photoId)) throw new NotFoundError("未找到照片");
+      const now = new Date().toISOString();
+      const reflection = photoReflectionSchema.parse({
+        id: `photo_reflection_${randomUUID()}`,
+        photoId,
+        kind: "reflection",
+        content: content.trim(),
+        reflectedAt: reflectedAt || now,
+        createdAt: now,
+      });
+      if (!reflection.content) throw new ValidationError("感想内容不能为空");
+      const row = connection.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS position FROM photo_reflections WHERE photo_id = ?").get(photoId) as { position: number };
+      connection.prepare(`
+        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt, row.position);
+      return reflection;
     });
   }
 

@@ -7,6 +7,8 @@ import { DayflowMcpService } from "./service";
 const versionSchema = z.string().regex(/^db:\d+$|^[a-f0-9]{16}$/, "必须使用最近一次读取返回的 version");
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日期必须是 YYYY-MM-DD");
 const nullableDateSchema = dateSchema.nullable();
+const nullableDateTimeSchema = z.iso.datetime({ offset: true }).nullable();
+const dateTimeSchema = z.iso.datetime({ offset: true });
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const recurrenceSchema = z.object({
   type: z.enum(["daily", "weekly", "monthly"]),
@@ -112,6 +114,20 @@ export function createDayflowMcpServer(options: {
     inputSchema: z.object({}),
     annotations: readAnnotations,
   }, () => runTool(async () => (await service()).listAchievements()));
+
+  server.registerTool("dayflow_list_photos", {
+    title: "查询 Dayflow 图片档案",
+    description: "按类别或关键词查询照片元数据，不读取图片二进制文件。",
+    inputSchema: z.object({ category: z.string().max(80).optional(), query: z.string().max(120).optional(), limit: z.number().int().min(1).max(500).optional() }),
+    annotations: readAnnotations,
+  }, (input) => runTool(async () => (await service()).listPhotos(input)));
+
+  server.registerTool("dayflow_get_photo", {
+    title: "读取单张照片档案",
+    description: "读取照片元数据和全部感想时间线，不读取图片二进制文件。",
+    inputSchema: z.object({ id: z.string().min(3) }),
+    annotations: readAnnotations,
+  }, (input) => runTool(async () => (await service()).getPhoto(input.id)));
 
   server.registerTool("dayflow_create_task", {
     title: "创建 Dayflow 任务",
@@ -284,6 +300,27 @@ export function createDayflowMcpServer(options: {
     status: input.status,
     expectedVersion: input.expected_version,
   })));
+
+  server.registerTool("dayflow_update_photo", {
+    title: "更新 Dayflow 照片信息",
+    description: "更新照片名称、类别、拍摄时间或地点；不修改原图文件。",
+    inputSchema: z.object({
+      expected_version: versionSchema,
+      id: z.string().min(3),
+      name: z.string().trim().min(1).max(120).optional(),
+      category: z.string().trim().max(80).optional(),
+      captured_at: nullableDateTimeSchema.optional(),
+      location: z.string().max(300).optional(),
+    }),
+    annotations: writeAnnotations,
+  }, (input) => runTool(async () => (await service()).updatePhoto({ id: input.id, expectedVersion: input.expected_version, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.category !== undefined ? { category: input.category } : {}), ...(input.captured_at !== undefined ? { capturedAt: input.captured_at } : {}), ...(input.location !== undefined ? { location: input.location } : {}) })));
+
+  server.registerTool("dayflow_add_photo_reflection", {
+    title: "追加 Dayflow 照片感想",
+    description: "向照片时间线追加一条感想；已有记录不可删除或改写。",
+    inputSchema: z.object({ expected_version: versionSchema, photo_id: z.string().min(3), content: z.string().trim().min(1).max(4000), reflected_at: dateTimeSchema.optional() }),
+    annotations: writeAnnotations,
+  }, (input) => runTool(async () => (await service()).addPhotoReflection({ photoId: input.photo_id, content: input.content, reflectedAt: input.reflected_at, expectedVersion: input.expected_version })));
 
   return server;
 }

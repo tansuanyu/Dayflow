@@ -87,7 +87,7 @@ export function parseDayflowDocuments(raw: Record<keyof Documents, string>): Doc
     if (achievement.status === "achieved" && !achievement.achievedAt) throw new ValidationError(`成就 ${achievement.id} 已达成但缺少 achievedAt`);
     if (achievement.status === "locked" && achievement.achievedAt) throw new ValidationError(`成就 ${achievement.id} 未达成但存在 achievedAt`);
     if (achievement.icon.type === "upload" && !/^uploads\/achievements\/[a-zA-Z0-9._-]+$/.test(achievement.icon.value)) throw new ValidationError(`成就 ${achievement.id} 的上传图标路径无效`);
-    if (achievement.imagePath && !/^uploads\/achievements\/[a-zA-Z0-9._-]+$/.test(achievement.imagePath)) throw new ValidationError(`成就 ${achievement.id} 的图片路径无效`);
+    if (achievement.imagePath && !/^uploads\/(achievements|photos)\/[a-zA-Z0-9._-]+$/.test(achievement.imagePath)) throw new ValidationError(`成就 ${achievement.id} 的图片路径无效`);
   }
   if (docs.settings.coverBackgroundPath && !/^uploads\/cover\/[a-zA-Z0-9._-]+$/.test(docs.settings.coverBackgroundPath)) {
     throw new ValidationError("启动封面背景路径无效");
@@ -228,6 +228,8 @@ export class DataStore {
       settings: structuredClone(this.docs.settings),
       history: structuredClone(this.docs.history.events),
       achievements: structuredClone(this.docs.achievements.achievements),
+      photos: [],
+      photoReflections: [],
       version: this.version,
       validationErrors: [...this.validationErrors],
     };

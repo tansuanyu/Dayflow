@@ -73,6 +73,31 @@ export const achievementSchema = z.object({
   updatedAt: z.string(),
 });
 
+export const photoSchema = z.object({
+  id: z.string().min(3),
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().max(80).default("未分类"),
+  assetPath: z.string().trim().min(1).max(300),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  mimeType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+  byteSize: z.number().int().positive().max(64 * 1024 * 1024),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  capturedAt: z.string().datetime({ offset: true }).nullable().default(null),
+  location: z.string().trim().max(300).default(""),
+  createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+
+export const photoReflectionSchema = z.object({
+  id: z.string().min(3),
+  photoId: z.string().min(3),
+  kind: z.enum(["capture", "reflection"]),
+  content: z.string().max(4000).default(""),
+  reflectedAt: z.string().datetime({ offset: true }),
+  createdAt: z.string().datetime({ offset: true }),
+});
+
 export const historyEventSchema = z.object({
   id: z.string().min(3),
   taskId: z.string(),
@@ -104,6 +129,8 @@ export type MissedPolicy = NonNullable<Recurrence["missedPolicy"]>;
 export type HistoryEvent = z.infer<typeof historyEventSchema>;
 export type Settings = z.infer<typeof settingsDocumentSchema>;
 export type Achievement = z.infer<typeof achievementSchema>;
+export type Photo = z.infer<typeof photoSchema>;
+export type PhotoReflection = z.infer<typeof photoReflectionSchema>;
 
 export type AppState = {
   tasks: Task[];
@@ -111,6 +138,8 @@ export type AppState = {
   settings: Settings;
   history: HistoryEvent[];
   achievements: Achievement[];
+  photos: Photo[];
+  photoReflections: PhotoReflection[];
   version: string;
   validationErrors: string[];
 };

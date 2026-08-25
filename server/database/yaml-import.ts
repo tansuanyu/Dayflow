@@ -89,6 +89,8 @@ function expectedSnapshot(documents: DayflowDocuments) {
     settings: documents.settings,
     history: documents.history.events,
     achievements: documents.achievements.achievements,
+    photos: [],
+    photoReflections: [],
   };
 }
 

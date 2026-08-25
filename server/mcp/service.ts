@@ -3,11 +3,13 @@ import {
   taskNeedsAttentionOn,
   todayInTimezone,
   type Achievement,
+  type Photo,
   type Project,
   type Task,
 } from "../../shared/model";
 import { NotFoundError, ValidationError } from "../store";
 import type { RuntimeDataStoreHandle } from "../runtime-store";
+import { SqliteDataStore } from "../database/store";
 
 type TaskFilters = {
   today?: boolean;
@@ -41,6 +43,8 @@ export class DayflowMcpService {
         projects: state.projects.length,
         history: state.history.length,
         achievements: state.achievements.length,
+        photos: state.photos.length,
+        photoReflections: state.photoReflections.length,
       },
       timezone: state.settings.timezone,
       today: todayInTimezone(state.settings.timezone),
@@ -94,6 +98,36 @@ export class DayflowMcpService {
   listAchievements() {
     const state = this.handle.store.getState();
     return { version: state.version, achievements: state.achievements };
+  }
+
+  listPhotos(filters: { category?: string; query?: string; limit?: number } = {}) {
+    const state = this.handle.store.getState();
+    const query = filters.query?.trim().toLocaleLowerCase();
+    let photos = state.photos;
+    if (filters.category) photos = photos.filter((photo) => photo.category === filters.category);
+    if (query) photos = photos.filter((photo) => [photo.name, photo.category, photo.location].some((value) => value.toLocaleLowerCase().includes(query)));
+    const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
+    return { version: state.version, total: photos.length, photos: photos.slice(0, limit) };
+  }
+
+  getPhoto(id: string) {
+    const state = this.handle.store.getState();
+    const photo = state.photos.find((item) => item.id === id);
+    if (!photo) throw new NotFoundError("未找到照片");
+    return { version: state.version, photo, reflections: state.photoReflections.filter((item) => item.photoId === id) };
+  }
+
+  async updatePhoto(input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">> & { id: string; expectedVersion: string }) {
+    if (!(this.handle.store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要 SQLite 数据库");
+    const { id, expectedVersion, ...patch } = input;
+    const photo = await this.handle.store.updatePhoto(id, patch, expectedVersion);
+    return { version: this.handle.store.getState().version, photo };
+  }
+
+  async addPhotoReflection(input: { photoId: string; content: string; reflectedAt?: string; expectedVersion: string }) {
+    if (!(this.handle.store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要 SQLite 数据库");
+    const reflection = await this.handle.store.addPhotoReflection(input.photoId, input.content, input.reflectedAt, input.expectedVersion);
+    return { version: this.handle.store.getState().version, reflection };
   }
 
   async createTask(input: TaskCreateInput) {

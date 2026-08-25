@@ -1,4 +1,4 @@
-import type { Achievement, AppState, Project, Task } from "./model";
+import type { Achievement, AppState, Photo, Project, Task } from "./model";
 
 export type DayflowDataCommand =
   | { type: "validate" }
@@ -18,6 +18,9 @@ export type DayflowDataCommand =
   | { type: "achievement.delete"; id: string; version?: string }
   | { type: "achievement.status"; id: string; status: "achieved" | "locked"; version?: string }
   | { type: "achievement.saveAsset"; dataUrl: string; kind: "icon" | "image" }
+  | { type: "photo.import"; dataUrl: string; input: Pick<Photo, "name" | "category" | "capturedAt" | "location"> & { captureThought?: string }; version?: string }
+  | { type: "photo.update"; id: string; input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>; version?: string }
+  | { type: "photo.addReflection"; photoId: string; content: string; reflectedAt?: string; version?: string }
   | { type: "settings.themeColor"; color: string; version?: string }
   | { type: "settings.closeBehavior"; behavior: "ask" | "tray" | "quit"; version?: string }
   | { type: "settings.coverBackground"; dataUrl?: string | null; mode: "image" | "wallpaper_engine"; version?: string };

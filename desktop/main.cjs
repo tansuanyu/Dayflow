@@ -389,7 +389,7 @@ function configureDataProtocol() {
       const url = new URL(request.url);
       const kind = url.hostname;
       const filename = decodeURIComponent(url.pathname.slice(1));
-      if ((request.method !== "GET" && request.method !== "HEAD") || (kind !== "achievement" && kind !== "cover") || !filename || filename.includes("/") || filename.includes("\\")) {
+      if ((request.method !== "GET" && request.method !== "HEAD") || (kind !== "achievement" && kind !== "photo" && kind !== "cover") || !filename || filename.includes("/") || filename.includes("\\")) {
         return new Response("Not found", { status: 404 });
       }
       const thumbnailVersion = url.searchParams.get("thumbnail");

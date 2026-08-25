@@ -210,4 +210,42 @@ export const dayflowMigrations: readonly DatabaseMigration[] = [
       CREATE INDEX recurrence_weekdays_value_idx ON recurrence_weekdays(task_id, weekday);
     `,
   },
+  {
+    version: 4,
+    name: "photo_archive_and_reflections",
+    sql: `
+      CREATE TABLE photos (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+        category TEXT NOT NULL DEFAULT '未分类' CHECK (length(category) <= 80),
+        asset_path TEXT NOT NULL UNIQUE CHECK (asset_path GLOB 'uploads/photos/*'),
+        sha256 TEXT NOT NULL UNIQUE CHECK (length(sha256) = 64),
+        mime_type TEXT NOT NULL CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+        byte_size INTEGER NOT NULL CHECK (byte_size BETWEEN 1 AND 67108864),
+        width INTEGER NOT NULL CHECK (width > 0),
+        height INTEGER NOT NULL CHECK (height > 0),
+        captured_at TEXT,
+        location TEXT NOT NULL DEFAULT '' CHECK (length(location) <= 300),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK (position >= 0)
+      ) STRICT;
+
+      CREATE INDEX photos_category_position_idx ON photos(category, position);
+      CREATE INDEX photos_captured_at_idx ON photos(captured_at DESC);
+
+      CREATE TABLE photo_reflections (
+        id TEXT PRIMARY KEY,
+        photo_id TEXT NOT NULL REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('capture', 'reflection')),
+        content TEXT NOT NULL DEFAULT '' CHECK (length(content) <= 4000),
+        reflected_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK (position >= 0)
+      ) STRICT;
+
+      CREATE INDEX photo_reflections_photo_time_idx ON photo_reflections(photo_id, reflected_at, position);
+      CREATE UNIQUE INDEX photo_reflections_one_capture_idx ON photo_reflections(photo_id) WHERE kind = 'capture';
+    `,
+  },
 ];

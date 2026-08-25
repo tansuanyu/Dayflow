@@ -5,7 +5,7 @@ Dayflow MCP 让 Codex 等 Agent 通过业务工具读取和修改 Dayflow。它�
 ## 1. 当前能力和安全边界
 
 - 支持活动数据源自动发现：当前正式数据源为 `%APPDATA%\Dayflow\data` 下由 `storage.json` 指向的 SQLite。
-- 支持任务、周期实例、项目和成就的语义化查询与修改。
+- 支持任务、周期实例、项目、成就和图片档案元数据/感想的语义化查询与修改。
 - 每个读取结果都会返回当前 `version`；每个写工具必须提交最近一次读取得到的 `expected_version`。
 - 不开放任意 SQL、硬删除、备份恢复、设置修改、上传图片路径或文件系统写入。
 - 周期任务不能整体完成；完成、跳过或恢复时必须明确 `occurrence_date`。
@@ -97,6 +97,8 @@ dayflow_get_task({ id: "task_xxx" })
 | `dayflow_recurrence_backlog` | 读 | 计算周期待补实例 |
 | `dayflow_list_projects` | 读 | 查询项目 |
 | `dayflow_list_achievements` | 读 | 查询成就 |
+| `dayflow_list_photos` | 读 | 按类别或关键词查询图片档案元数据 |
+| `dayflow_get_photo` | 读 | 读取单张图片信息和感想时间线 |
 | `dayflow_create_task` | 写 | 创建普通或周期任务 |
 | `dayflow_update_task` | 写 | 最小更新任务字段 |
 | `dayflow_change_task_state` | 写 | 完成、跳过、恢复或归档任务 |
@@ -105,6 +107,10 @@ dayflow_get_task({ id: "task_xxx" })
 | `dayflow_create_achievement` | 写 | 创建无上传图片的成就 |
 | `dayflow_update_achievement` | 写 | 更新成就文本、经验和预设图标 |
 | `dayflow_change_achievement_state` | 写 | 达成或恢复成就 |
+| `dayflow_update_photo` | 写 | 更新图片名称、类别、时间或地点 |
+| `dayflow_add_photo_reflection` | 写 | 向图片时间线追加感想 |
+
+图片二进制导入仍只通过 Dayflow 页面完成。MCP 不接收 Base64 或本地文件路径，也不删除、覆盖原图；Agent 可以在图片已经归档后补充元数据和追加感想。
 
 ## 6. 与未来 Linux 服务的衔接
 

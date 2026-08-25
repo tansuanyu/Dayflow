@@ -2,12 +2,16 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   achievementSchema,
   historyEventSchema,
+  photoReflectionSchema,
+  photoSchema,
   projectSchema,
   settingsDocumentSchema,
   taskSchema,
   type Achievement,
   type AppState,
   type HistoryEvent,
+  type Photo,
+  type PhotoReflection,
   type Project,
   type Recurrence,
   type Settings,
@@ -21,6 +25,8 @@ export type DatabaseSnapshot = {
   settings: Settings;
   history: HistoryEvent[];
   achievements: Achievement[];
+  photos: Photo[];
+  photoReflections: PhotoReflection[];
 };
 
 function detailsFromJson(value: unknown): Record<string, unknown> | undefined {
@@ -95,7 +101,19 @@ export function readDatabaseSnapshot(connection: DatabaseSync): DatabaseSnapshot
     icon: { type: iconType, value: iconValue },
   }));
 
-  return { tasks, projects, settings, history, achievements };
+  const photos = (connection.prepare(`
+    SELECT id, name, category, asset_path AS assetPath, sha256, mime_type AS mimeType,
+           byte_size AS byteSize, width, height, captured_at AS capturedAt, location,
+           created_at AS createdAt, updated_at AS updatedAt
+    FROM photos ORDER BY position
+  `).all() as Photo[]).map((row) => photoSchema.parse(row));
+
+  const photoReflections = (connection.prepare(`
+    SELECT id, photo_id AS photoId, kind, content, reflected_at AS reflectedAt, created_at AS createdAt
+    FROM photo_reflections ORDER BY reflected_at, position
+  `).all() as PhotoReflection[]).map((row) => photoReflectionSchema.parse(row));
+
+  return { tasks, projects, settings, history, achievements, photos, photoReflections };
 }
 
 export function readAppStateFromDatabase(database: DayflowDatabase): AppState {
@@ -118,6 +136,8 @@ export function validateDatabaseState(database: DayflowDatabase) {
       projects: snapshot.projects.length,
       history: snapshot.history.length,
       achievements: snapshot.achievements.length,
+      photos: snapshot.photos.length,
+      photoReflections: snapshot.photoReflections.length,
     },
   };
 }

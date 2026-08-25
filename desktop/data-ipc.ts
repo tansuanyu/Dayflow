@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DayflowDataCommand } from "../shared/ipc";
@@ -24,7 +24,7 @@ const sqliteDatabaseFilename = defaultSqliteDatabaseFilename;
 export type StorageMode = "yaml" | "sqlite";
 
 type ImageProcessor = {
-  validate: (content: Buffer) => Promise<void> | void;
+  validate: (content: Buffer) => Promise<void | { width: number; height: number }> | void | { width: number; height: number };
   thumbnail: (content: Buffer, kind: "icon" | "cover") => Promise<Buffer> | Buffer;
 };
 
@@ -221,11 +221,11 @@ async function decodeImageDataUrl(dataUrl: unknown, missingMessage: string, inva
   if (content.length > maximumImageBytes) throw new ValidationError("图片不能超过 64 MB");
   try {
     if (!imageSignatureMatches(content, type.extension)) throw new Error("format mismatch");
-    await imageProcessor?.validate(content);
+    const dimensions = await imageProcessor?.validate(content);
+    return { type, content, width: dimensions?.width || 1, height: dimensions?.height || 1 };
   } catch {
     throw new ValidationError("图片内容损坏或实际格式与声明不一致");
   }
-  return { type, content };
 }
 
 function contentTypeForImage(filename: string): string {
@@ -306,6 +306,22 @@ export async function createDesktopDataService(options: {
     const objectKey = `uploads/cover/${filename}`;
     await mediaStore.put(objectKey, content);
     return objectKey;
+  }
+
+  async function importPhoto(dataUrl: unknown, input: Extract<DayflowDataCommand, { type: "photo.import" }>["input"], expectedVersion: string | undefined) {
+    if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+    const { type, content, width, height } = await decodeImageDataUrl(dataUrl, "缺少照片内容", "照片仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    if (store.getState().photos.some((photo) => photo.sha256 === sha256)) throw new ConflictError("这张图片已经在图片档案中");
+    const filename = `photo-${randomUUID()}.${type.extension}`;
+    const objectKey = `uploads/photos/${filename}`;
+    await mediaStore.put(objectKey, content);
+    try {
+      return await store.createPhoto({ ...input, assetPath: objectKey, sha256, mimeType: type.contentType, byteSize: content.length, width, height }, expectedVersion);
+    } catch (error) {
+      await mediaStore.remove(objectKey);
+      throw error;
+    }
   }
 
   async function restoreSqliteBackup(snapshot: string, expectedVersion: string | undefined) {
@@ -408,6 +424,17 @@ export async function createDesktopDataService(options: {
       case "achievement.delete": result = await store.deleteAchievement(command.id, version); break;
       case "achievement.status": result = await store.setAchievementStatus(command.id, command.status, version); break;
       case "achievement.saveAsset": result = await saveAchievementAsset(command.dataUrl, command.kind); break;
+      case "photo.import": result = await importPhoto(command.dataUrl, command.input, version); break;
+      case "photo.update": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.updatePhoto(command.id, command.input, version);
+        break;
+      }
+      case "photo.addReflection": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.addPhotoReflection(command.photoId, command.content, command.reflectedAt, version);
+        break;
+      }
       case "settings.themeColor": result = await store.setThemeColor(command.color, version); break;
       case "settings.closeBehavior": result = await store.setCloseBehavior(command.behavior, version); break;
       case "settings.coverBackground": {
@@ -421,7 +448,22 @@ export async function createDesktopDataService(options: {
     return { result, state: store.getState() };
   }
 
-  async function readAsset(kind: "achievement" | "cover", filename: string, thumbnail = false) {
+  async function readAsset(kind: "achievement" | "photo" | "cover", filename: string, thumbnail = false) {
+    if (kind === "photo") {
+      if (!/^photo-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到照片");
+      if (!thumbnail || !options.imageProcessor) return { content: await mediaStore.read(`uploads/photos/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
+      const thumbnailPath = path.join(dataDir, "cache", "photo-thumbnails", `${path.parse(filename).name}-crop-v1.jpg`);
+      try {
+        return { content: await readFile(thumbnailPath), contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        const original = await mediaStore.read(`uploads/photos/${filename}`);
+        const content = await options.imageProcessor.thumbnail(original, "cover");
+        await mkdir(path.dirname(thumbnailPath), { recursive: true });
+        await writeFile(thumbnailPath, content);
+        return { content, contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
+      }
+    }
     if (kind === "achievement") {
       if (!/^(icon|image)-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到图片");
       if (thumbnail) {

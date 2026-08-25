@@ -111,8 +111,9 @@ test("MCP 协议端可以发现工具并调用活动库状态", async () => {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 14);
+    assert.equal(listed.tools.length, 18);
     assert.equal(listed.tools.some((tool) => tool.name === "dayflow_change_task_state"), true);
+    assert.equal(listed.tools.some((tool) => tool.name === "dayflow_add_photo_reflection"), true);
     assert.equal(listed.tools.find((tool) => tool.name === "dayflow_status")?.annotations?.readOnlyHint, true);
     const result = await client.callTool({ name: "dayflow_status", arguments: {} });
     assert.equal(result.isError, undefined);

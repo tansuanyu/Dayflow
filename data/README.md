@@ -465,7 +465,7 @@ achievements:
 | `experience` | 1–10000 的整数 | 达成后增加的经验值 |
 | `icon.type` | `preset` / `upload` | 内置图标或上传图标 |
 | `icon.value` | 字符串 | 内置 Emoji；或 `uploads/achievements/` 下的相对路径 |
-| `imagePath` | 相对路径或 `null` | 可选展示图片，只允许 `uploads/achievements/...` |
+| `imagePath` | 相对路径或 `null` | 可选展示图片，允许 `uploads/achievements/...` 或复用 `uploads/photos/...` |
 | `status` | `locked` / `achieved` | 待解锁或已达成 |
 | `achievedAt` | ISO 时间戳或 `null` | 实际达成时间；`achieved` 时必须填写且可编辑，`locked` 时必须为 `null` |
 | `createdAt` | ISO 时间戳 | 创建时间，不得在更新时改写 |
@@ -500,7 +500,20 @@ npm run task -- achievement-delete --id achievement_xxx --json
 
 Agent 未经用户明确授权，不得自动执行备份恢复或批量删除。
 
-## 12. SQLite 迁移与远程后端边界
+## 12. SQLite 图片档案规范
+
+图片档案只在 SQLite 模式提供。原图保存在活动数据目录的 `uploads/photos/`，数据库表 `photos` 保存名称、类别、安全相对 object key、SHA-256、格式、字节数、像素尺寸、拍摄时间、地点以及创建/更新时间；`photo_reflections` 保存追加式感想时间线。
+
+- 每张图片创建时必须同时创建一条 `kind = capture` 的“拍摄时的想法”，内容允许为空，但记录不可省略。
+- 后续感想使用 `kind = reflection`，只追加，不删除或覆盖已有感想。
+- 单张原图最大 64 MB；原图不压缩、不旋转、不裁剪，列表缩略图位于 `cache/photo-thumbnails/`，可随时重建。
+- SHA-256 相同的原图视为重复导入并拒绝；不得用重复导入覆盖现有记录。
+- 成就的 `imagePath` 可以直接引用图片档案 object key，不复制原图。
+- 页面负责图片二进制导入；Agent/MCP 只可查询图片、更新名称/类别/时间/地点和追加感想。
+
+MCP 操作图片时仍遵循“读取最新 `version` → 单次最小写入 → 重新读取确认”。可用工具为 `dayflow_list_photos`、`dayflow_get_photo`、`dayflow_update_photo` 和 `dayflow_add_photo_reflection`。
+
+## 13. SQLite 迁移与远程后端边界
 
 迁移预检命令不会切换活动数据源：
 

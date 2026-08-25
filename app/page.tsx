@@ -19,6 +19,8 @@ import {
   occurrenceOutcome,
   occursOn,
   Project,
+  Photo,
+  PhotoReflection,
   projectProgressFor,
   Recurrence,
   RecurrenceBacklog,
@@ -34,9 +36,10 @@ import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/sh
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
 import { resolveDayflowDataTransport } from "./data-transport";
 
-type View = "today" | "tasks" | "calendar" | "cycles" | "achievements" | "projects" | "settings";
+type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
 type TaskDraft = Pick<Task, "title" | "description" | "projectId" | "tags" | "priority" | "scheduledDate" | "dueDate" | "recurrence">;
 type AchievementDraft = Pick<Achievement, "name" | "condition" | "description" | "experience" | "icon" | "imagePath" | "status" | "achievedAt"> & { iconUpload?: string | null; imageUpload?: string | null };
+type PhotoDraft = Pick<Photo, "name" | "category" | "capturedAt" | "location"> & { dataUrl: string; captureThought: string };
 type CoverBackgroundMode = AppState["settings"]["coverBackgroundMode"];
 declare global { interface Window { dayflowDesktop?: DayflowDesktopBridge } }
 
@@ -46,6 +49,7 @@ const nav: { id: View; label: string; icon: string }[] = [
   { id: "calendar", label: "日历", icon: "▦" },
   { id: "projects", label: "项目", icon: "◇" },
   { id: "cycles", label: "周期统计", icon: "◎" },
+  { id: "photos", label: "图片", icon: "▧" },
   { id: "achievements", label: "成就", icon: "☆" },
   { id: "settings", label: "设置", icon: "⚙" },
 ];
@@ -53,7 +57,7 @@ const themeColorPresets = ["#167d72", "#2563eb", "#7c3aed", "#d97706", "#dc5a54"
 const priorityLabel = { low: "低", medium: "中", high: "高", urgent: "紧急" };
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const achievementPresetIcons = ["🏆", "⭐", "🔥", "🎯", "💪", "📚", "🌍", "💡", "❤️", "🎨", "🚀", "🌱"];
-const emptyState: AppState = { tasks: [], projects: [], history: [], achievements: [], settings: { schemaVersion: 1, timezone: "Asia/Shanghai", weekStartsOn: "monday", backupLimit: 20, themeColor: "#167d72", closeBehavior: "ask", coverBackgroundPath: null, coverBackgroundMode: "image" }, version: "", validationErrors: [] };
+const emptyState: AppState = { tasks: [], projects: [], history: [], achievements: [], photos: [], photoReflections: [], settings: { schemaVersion: 1, timezone: "Asia/Shanghai", weekStartsOn: "monday", backupLimit: 20, themeColor: "#167d72", closeBehavior: "ask", coverBackgroundPath: null, coverBackgroundMode: "image" }, version: "", validationErrors: [] };
 
 function cn(...values: (string | false | null | undefined)[]) { return values.filter(Boolean).join(" "); }
 function themeVariables(color: string) {
@@ -84,7 +88,12 @@ function defaultDraft(today: string, scheduled = false): TaskDraft {
 }
 
 function achievementAssetUrl(assetPath: string, thumbnail = false): string {
+  if (assetPath.startsWith("uploads/photos/")) return photoAssetUrl(assetPath, thumbnail);
   return `dayflow-asset://achievement/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?thumbnail=crop-v3" : ""}`;
+}
+
+function photoAssetUrl(assetPath: string, thumbnail = false): string {
+  return `dayflow-asset://photo/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?thumbnail=crop-v1" : ""}`;
 }
 
 function coverAssetUrl(assetPath: string): string {
@@ -108,6 +117,8 @@ export default function Home() {
   const [projectEditor, setProjectEditor] = useState<Project | "new" | null>(null);
   const [achievementEditor, setAchievementEditor] = useState<Achievement | "new" | null>(null);
   const [achievementViewer, setAchievementViewer] = useState<Achievement | null>(null);
+  const [photoEditor, setPhotoEditor] = useState(false);
+  const [photoViewer, setPhotoViewer] = useState<Photo | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [taskProjectFilter, setTaskProjectFilter] = useState("");
   const [coverVisible, setCoverVisible] = useState(true);
@@ -247,6 +258,10 @@ export default function Home() {
     else await executeData({ type: "achievement.update", id: achievementEditor!.id, input: payload });
     setAchievementEditor(null);
   };
+  const savePhoto = async (value: PhotoDraft) => {
+    await executeData({ type: "photo.import", dataUrl: value.dataUrl, input: { name: value.name, category: value.category, capturedAt: value.capturedAt, location: value.location, captureThought: value.captureThought } });
+    setPhotoEditor(false);
+  };
 
   const activeTitle = nav.find((item) => item.id === view)?.label || "今日";
   const finishCloseCover = () => {
@@ -285,7 +300,7 @@ export default function Home() {
       <main className="main">
         <header className="topbar">
           <div><p className="eyebrow">{view === "today" ? dateLabel(today) : "DAYFLOW WORKSPACE"}</p><h1>{view === "today" ? greeting() : activeTitle}</h1></div>
-          <div className="top-actions"><button className="icon-button theme-trigger" aria-label="调整 Dayflow 主题颜色" title="调整主题颜色" onClick={() => setThemePickerVisible(true)}><span className="theme-trigger-icon" aria-hidden="true" /></button><button className="icon-button" aria-label="刷新" onClick={() => void load()}>↻</button><button className="primary" onClick={() => view === "achievements" ? setAchievementEditor("new") : setEditor({ presetToday: view === "today" })}><span>＋</span> {view === "achievements" ? "新建成就" : "新建任务"}</button></div>
+          <div className="top-actions"><button className="icon-button theme-trigger" aria-label="调整 Dayflow 主题颜色" title="调整主题颜色" onClick={() => setThemePickerVisible(true)}><span className="theme-trigger-icon" aria-hidden="true" /></button><button className="icon-button" aria-label="刷新" onClick={() => void load()}>↻</button><button className="primary" onClick={() => view === "achievements" ? setAchievementEditor("new") : view === "photos" ? setPhotoEditor(true) : setEditor({ presetToday: view === "today" })}><span>＋</span> {view === "achievements" ? "新建成就" : view === "photos" ? "导入图片" : "新建任务"}</button></div>
         </header>
 
         {connectionError && <div className="notice error"><span>!</span><div><strong>数据连接异常</strong><p>{connectionError}</p></div><button onClick={() => void load()}>重试</button></div>}
@@ -296,6 +311,7 @@ export default function Home() {
           {view === "tasks" && <TasksView key={taskProjectFilter || "all"} state={state} today={today} initialProject={taskProjectFilter} selected={selected} setSelected={setSelected} onEdit={(task) => setEditor({ task })} onAction={taskAction} onBatch={(action) => act(() => executeData({ type: "task.batch", ids: [...selected], action, occurrenceDate: today }).then(() => setSelected(new Set())), action === "complete" ? "已批量完成" : "已批量归档")} />}
           {view === "calendar" && <CalendarView state={state} today={today} onEdit={(task) => setEditor({ task })} onAction={taskAction} />}
           {view === "cycles" && <CyclesView state={state} today={today} onEdit={(task) => setEditor({ task })} />}
+          {view === "photos" && <PhotosView photos={state.photos} reflections={state.photoReflections} onOpen={setPhotoViewer} onImport={() => setPhotoEditor(true)} />}
           {view === "achievements" && <AchievementsView state={state} onCreate={() => setAchievementEditor("new")} onView={setAchievementViewer} onEdit={setAchievementEditor} onToggle={(achievement) => act(() => executeData({ type: "achievement.status", id: achievement.id, status: achievement.status === "achieved" ? "locked" : "achieved" }), achievement.status === "achieved" ? "已撤销成就" : `成就达成，获得 ${achievement.experience} XP`)} />}
           {view === "projects" && <ProjectsView state={state} today={today} onEdit={setProjectEditor} onOpenTasks={(projectId) => { setTaskProjectFilter(projectId); navigate("tasks"); }} />}
           {view === "settings" && <SettingsView state={state} onOpenTheme={() => setThemePickerVisible(true)} onCloseBehavior={(behavior) => act(() => executeData({ type: "settings.closeBehavior", behavior }), "窗口关闭方式已更新")} onLockStatusChange={setLockStatus} onValidate={() => void act(() => executeData({ type: "validate" }), "所有 YAML 文件均有效")} onBackup={() => executeData({ type: "maintenance.createBackup" }) as Promise<{ directory: string }>} onRestore={(name) => executeData({ type: "maintenance.restoreBackup", name }) as Promise<{ safetyBackup: { name: string }; version: string }>} />}
@@ -310,7 +326,9 @@ export default function Home() {
       {editor && <TaskEditor state={state} today={today} task={editor.task} presetToday={editor.presetToday} onClose={() => setEditor(null)} onSave={(draft) => act(() => executeData(editor.task ? { type: "task.update", id: editor.task.id, input: draft } : { type: "task.create", input: draft }).then(() => setEditor(null)), editor.task ? "任务已更新" : "任务已创建")} onDelete={editor.task ? () => act(() => executeData({ type: "task.delete", id: editor.task!.id }).then(() => setEditor(null)), "任务已删除") : undefined} onArchive={editor.task ? () => act(() => executeData({ type: "task.update", id: editor.task!.id, input: { status: "archived" } }).then(() => setEditor(null)), "任务已归档") : undefined} />}
       {projectEditor && <ProjectEditor project={projectEditor === "new" ? undefined : projectEditor} onClose={() => setProjectEditor(null)} onSave={(value) => act(() => executeData(projectEditor === "new" ? { type: "project.create", input: value } : { type: "project.update", id: projectEditor.id, input: value }).then(() => setProjectEditor(null)), projectEditor === "new" ? "项目已创建" : "项目已更新")} />}
       {achievementViewer && <AchievementDetails achievement={achievementViewer} onClose={() => setAchievementViewer(null)} />}
-      {achievementEditor && <AchievementEditor achievement={achievementEditor === "new" ? undefined : achievementEditor} onClose={() => setAchievementEditor(null)} onSave={(value) => act(() => saveAchievement(value), achievementEditor === "new" ? "成就已创建" : "成就已更新")} onDelete={achievementEditor === "new" ? undefined : () => act(() => executeData({ type: "achievement.delete", id: achievementEditor.id }).then(() => setAchievementEditor(null)), "成就已删除")} />}
+      {achievementEditor && <AchievementEditor achievement={achievementEditor === "new" ? undefined : achievementEditor} photos={state.photos} onClose={() => setAchievementEditor(null)} onSave={(value) => act(() => saveAchievement(value), achievementEditor === "new" ? "成就已创建" : "成就已更新")} onDelete={achievementEditor === "new" ? undefined : () => act(() => executeData({ type: "achievement.delete", id: achievementEditor.id }).then(() => setAchievementEditor(null)), "成就已删除")} />}
+      {photoEditor && <PhotoImportDialog categories={[...new Set(state.photos.map((photo) => photo.category))]} onClose={() => setPhotoEditor(false)} onSave={(value) => act(() => savePhoto(value), "图片已归档")} />}
+      {photoViewer && <PhotoDetails photo={state.photos.find((photo) => photo.id === photoViewer.id) || photoViewer} reflections={state.photoReflections.filter((reflection) => reflection.photoId === photoViewer.id)} onClose={() => setPhotoViewer(null)} onUpdate={(input) => act(() => executeData({ type: "photo.update", id: photoViewer.id, input }), "图片信息已更新")} onAddReflection={(content, reflectedAt) => act(() => executeData({ type: "photo.addReflection", photoId: photoViewer.id, content, reflectedAt }), "感想已记录")} />}
       {completion && <CompletionDialog task={completion.task} date={completion.date} onClose={() => setCompletion(null)} onConfirm={async (completionNote) => { const done = await performTaskAction(completion.task, "complete", completion.date, completionNote); if (done) setCompletion(null); return done; }} />}
       {view === "projects" && !projectEditor && <button className="floating-add" onClick={() => setProjectEditor("new")}>＋ 新建项目</button>}
       {showFirstRun && <FirstRunGuide onComplete={async () => { await window.dayflowDesktop?.completeFirstRun(); setShowFirstRun(false); }} />}
@@ -682,6 +700,66 @@ function CyclesView({ state, today, onEdit }: { state: AppState; today: string; 
   </div>;
 }
 
+function photoTimeLabel(value: string | null) {
+  if (!value) return "时间未记录";
+  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
+
+function PhotosView({ photos, reflections, onOpen, onImport }: { photos: Photo[]; reflections: PhotoReflection[]; onOpen: (photo: Photo) => void; onImport: () => void }) {
+  const [category, setCategory] = useState("全部");
+  const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
+  const visible = photos.filter((photo) => category === "全部" || photo.category === category);
+  return <div className="content-stack photo-page">
+    <section className="panel photo-toolbar"><div><p className="eyebrow">PERSONAL PHOTO ARCHIVE</p><h2>{photos.length} 张图片，{categories.length} 个类别</h2><p>原图保存在媒体目录，名称、类别、拍摄信息与感想时间线保存在数据库。</p></div><div className="photo-category-filters"><button className={category === "全部" ? "active" : ""} onClick={() => setCategory("全部")}>全部</button>{categories.map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div></section>
+    {visible.length ? <section className="photo-grid">{visible.map((photo) => <button className="photo-card" key={photo.id} onClick={() => onOpen(photo)}><div className="photo-card-image"><img src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} loading="lazy" decoding="async" /></div><div className="photo-card-copy"><span>{photo.category}</span><h3>{photo.name}</h3><small>{photoTimeLabel(photo.capturedAt)} · {reflections.filter((item) => item.photoId === photo.id).length} 条感想</small></div></button>)}</section> : <section className="panel photo-empty"><span>▧</span><h2>{photos.length ? "这个类别还没有图片" : "建立你的个人图片档案"}</h2><p>{photos.length ? "切换类别继续浏览。" : "导入第一张图片，记录名称、类别和拍摄时的想法。"}</p>{!photos.length && <button className="primary" onClick={onImport}>＋ 导入图片</button>}</section>}
+  </div>;
+}
+
+function PhotoImportDialog({ categories, onClose, onSave }: { categories: string[]; onClose: () => void; onSave: (value: PhotoDraft) => Promise<boolean> }) {
+  const [dataUrl, setDataUrl] = useState("");
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState(categories[0] || "未分类");
+  const [capturedAt, setCapturedAt] = useState("");
+  const [location, setLocation] = useState("");
+  const [captureThought, setCaptureThought] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const choose = async (file?: File) => {
+    if (!file) return;
+    try {
+      setDataUrl(await readImageFile(file));
+      setName((current) => current || file.name.replace(/\.[^.]+$/, ""));
+      setError("");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "图片读取失败"); }
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!dataUrl) { setError("请先选择图片"); return; }
+    setSaving(true);
+    const saved = await onSave({ dataUrl, name: name.trim(), category: category.trim() || "未分类", capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null, location: location.trim(), captureThought: captureThought.trim() });
+    if (!saved) setSaving(false);
+  };
+  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="drawer photo-import-drawer" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">IMPORT PHOTO</p><h2>归档一张图片</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="form-body"><div className="field wide"><span>图片文件</span>{dataUrl ? <div className="photo-import-preview"><img src={dataUrl} alt="待导入图片预览" /><label><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} />更换图片</label></div> : <label className="achievement-image-upload"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} /><span>＋</span><strong>选择本地图片</strong><small>单张最大 64 MB，支持 PNG、JPEG、WebP、GIF</small></label>}</div><label className="field wide"><span>图片名称</span><input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="给这张图片一个容易回忆的名字" /></label><label className="field"><span>类别</span><input required maxLength={80} list="photo-category-list" value={category} onChange={(event) => setCategory(event.target.value)} /><datalist id="photo-category-list">{categories.map((item) => <option value={item} key={item} />)}</datalist></label><label className="field"><span>拍摄时间</span><input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} /></label><label className="field wide"><span>地点</span><input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} placeholder="例如：香港 · 西贡" /></label><label className="field wide"><span>拍摄时的想法（可留空）</span><textarea rows={4} maxLength={4000} value={captureThought} onChange={(event) => setCaptureThought(event.target.value)} placeholder="默认会创建一条空的‘拍摄时的想法’，以后可以继续追加感想。" /></label>{error && <p className="form-error wide">{error}</p>}</div><div className="drawer-foot"><div /><div><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving || !dataUrl || !name.trim()}>{saving ? "正在归档…" : "保存到图片档案"}</button></div></div></form></div>;
+}
+
+function PhotoDetails({ photo, reflections, onClose, onUpdate, onAddReflection }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(photo.name);
+  const [category, setCategory] = useState(photo.category);
+  const [capturedAt, setCapturedAt] = useState(toLocalDateTimeInput(photo.capturedAt));
+  const [location, setLocation] = useState(photo.location);
+  const [adding, setAdding] = useState(false);
+  const [content, setContent] = useState("");
+  const [reflectedAt, setReflectedAt] = useState(toLocalDateTimeInput(new Date().toISOString()));
+  const saveMetadata = async () => {
+    if (await onUpdate({ name: name.trim(), category: category.trim() || "未分类", capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null, location: location.trim() })) setEditing(false);
+  };
+  const addReflection = async () => {
+    if (await onAddReflection(content.trim(), new Date(reflectedAt).toISOString())) { setContent(""); setReflectedAt(toLocalDateTimeInput(new Date().toISOString())); setAdding(false); }
+  };
+  return <div className="overlay photo-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="photo-detail" role="dialog" aria-modal="true" aria-labelledby={`photo-title-${photo.id}`}><button className="close photo-detail-close" onClick={onClose}>×</button><div className="photo-detail-image"><img src={photoAssetUrl(photo.assetPath)} alt={photo.name} /></div><div className="photo-detail-body"><div className="photo-detail-heading"><div><span>{photo.category}</span><h2 id={`photo-title-${photo.id}`}>{photo.name}</h2><p>{photoTimeLabel(photo.capturedAt)}{photo.location ? ` · ${photo.location}` : ""}</p></div><button className="secondary" onClick={() => setEditing((value) => !value)}>{editing ? "取消编辑" : "编辑信息"}</button></div>{editing && <div className="photo-metadata-form"><label className="field"><span>名称</span><input maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>类别</span><input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} /></label><label className="field"><span>拍摄时间</span><input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} /></label><label className="field"><span>地点</span><input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} /></label><button className="primary" disabled={!name.trim()} onClick={() => void saveMetadata()}>保存信息</button></div>}<div className="photo-reflection-head"><div><p className="eyebrow">REFLECTION TIMELINE</p><h3>各时段的感想</h3></div><button className="primary" onClick={() => setAdding(true)}>＋ 新增感想</button></div>{adding && <div className="photo-reflection-form"><label className="field"><span>记录时间</span><input type="datetime-local" value={reflectedAt} onChange={(event) => setReflectedAt(event.target.value)} /></label><label className="field"><span>感想</span><textarea autoFocus rows={4} maxLength={4000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="此刻再看到这张图片，你想到了什么？" /></label><div><button className="secondary" onClick={() => setAdding(false)}>取消</button><button className="primary" disabled={!content.trim() || !reflectedAt} onClick={() => void addReflection()}>保存感想</button></div></div>}<div className="photo-timeline">{[...reflections].sort((a, b) => b.reflectedAt.localeCompare(a.reflectedAt)).map((reflection) => <article key={reflection.id} className={reflection.kind === "capture" ? "capture" : ""}><i /><div><span>{reflection.kind === "capture" ? "拍摄时的想法" : photoTimeLabel(reflection.reflectedAt)}</span><p>{reflection.content || "（当时没有留下文字）"}</p></div></article>)}</div></div></section></div>;
+}
+
 function AchievementIcon({ achievement, preview, thumbnail = false }: { achievement?: Achievement; preview?: { type: "preset" | "upload"; value: string }; thumbnail?: boolean }) {
   const icon = preview || achievement?.icon || { type: "preset" as const, value: "🏆" };
   return icon.type === "upload" ? <img src={icon.value.startsWith("data:") ? icon.value : achievementAssetUrl(icon.value, thumbnail)} alt="" loading={thumbnail ? "lazy" : undefined} decoding="async" /> : <span>{icon.value}</span>;
@@ -753,7 +831,7 @@ function readImageFile(file: File): Promise<string> {
   });
 }
 
-function AchievementEditor({ achievement, onClose, onSave, onDelete }: { achievement?: Achievement; onClose: () => void; onSave: (value: AchievementDraft) => Promise<boolean>; onDelete?: () => Promise<boolean> }) {
+function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: { achievement?: Achievement; photos: Photo[]; onClose: () => void; onSave: (value: AchievementDraft) => Promise<boolean>; onDelete?: () => Promise<boolean> }) {
   const [name, setName] = useState(achievement?.name || "");
   const [condition, setCondition] = useState(achievement?.condition || "");
   const [description, setDescription] = useState(achievement?.description || "");
@@ -784,8 +862,9 @@ function AchievementEditor({ achievement, onClose, onSave, onDelete }: { achieve
   };
   const iconPreview = iconUpload ? { type: "upload" as const, value: iconUpload } : icon;
   const imagePreview = imageUpload || (imagePath ? achievementAssetUrl(imagePath) : null);
+  const selectArchivedPhoto = (photo: Photo) => { setImagePath(photo.assetPath); setImageUpload(null); };
   const rarity = achievementRarityForExperience(experience);
-  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="drawer achievement-drawer" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">{achievement ? "编辑成就" : "新建成就"}</p><h2>{achievement?.name || "定义一个值得纪念的节点"}</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="form-body"><label className="field wide"><span>成就名称</span><input autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：第一次独自远行" /></label><label className="field wide"><span>达成条件</span><textarea required rows={3} maxLength={1000} value={condition} onChange={(event) => setCondition(event.target.value)} placeholder="什么情况下算达成？尽量写得清楚可判断" /></label><label className="field wide"><span>成就介绍</span><textarea rows={3} maxLength={3000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="记录它为什么重要、背后的故事或纪念意义" /></label><div className="field wide"><span>成就图标</span><div className="achievement-icon-picker">{achievementPresetIcons.map((preset) => <button type="button" key={preset} className={!iconUpload && icon.type === "preset" && icon.value === preset ? "active" : ""} onClick={() => { setIcon({ type: "preset", value: preset }); setIconUpload(null); }}>{preset}</button>)}<label className={cn("custom-icon-upload", icon.type === "upload" && "active")}><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "icon")} /><AchievementIcon achievement={achievement} preview={iconPreview} /><small>上传</small></label></div></div><label className="field"><span>经验值</span><input type="number" required min={1} max={10000} value={experience} onChange={(event) => setExperience(Number(event.target.value))} /><small className={cn("rarity-preview", `rarity-${rarity.id}`)}>当前稀有度：{rarity.name}</small></label><div className="field"><span>快速选择</span><div className="xp-presets">{[50, 100, 200, 300, 500, 1000].map((value) => <button type="button" key={value} className={experience === value ? "active" : ""} onClick={() => setExperience(value)}>{value}</button>)}</div></div><label className="field"><span>达成状态</span><select value={status} onChange={(event) => { const next = event.target.value as Achievement["status"]; setStatus(next); if (next === "achieved" && !achievedTime) setAchievedTime(toLocalDateTimeInput(new Date().toISOString())); }}><option value="locked">待解锁</option><option value="achieved">已达成</option></select></label><label className="field"><span>达成时间</span><input type="datetime-local" required={status === "achieved"} disabled={status !== "achieved"} value={achievedTime} onChange={(event) => setAchievedTime(event.target.value)} /><small>{status === "achieved" ? "可填写过去的实际达成时间" : "选择已达成后即可填写"}</small></label><div className="field wide"><span>展示图片（可选）</span>{imagePreview ? <div className="achievement-image-preview"><img src={imagePreview} alt="成就展示预览" /><button type="button" onClick={() => { setImageUpload(null); setImagePath(null); }}>移除图片</button></div> : <label className="achievement-image-upload"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} /><span>＋</span><strong>选择一张纪念图片</strong><small>支持手机原图，较大图片上传时间会更久</small></label>}{imagePreview && <label className="replace-image"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} />更换图片</label>}</div>{error && <p className="form-error wide">{error}</p>}</div><div className="drawer-foot"><div>{achievement && onDelete && <>{confirmDelete ? <span className="delete-confirm">确定删除？ <button type="button" onClick={() => void onDelete()}>确认</button><button type="button" onClick={() => setConfirmDelete(false)}>取消</button></span> : <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>删除成就</button>}</>}</div><div><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving || !name.trim() || !condition.trim() || (status === "achieved" && !achievedTime)}>{saving ? "保存中…" : "保存成就"}</button></div></div></form></div>;
+  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="drawer achievement-drawer" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">{achievement ? "编辑成就" : "新建成就"}</p><h2>{achievement?.name || "定义一个值得纪念的节点"}</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="form-body"><label className="field wide"><span>成就名称</span><input autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：第一次独自远行" /></label><label className="field wide"><span>达成条件</span><textarea required rows={3} maxLength={1000} value={condition} onChange={(event) => setCondition(event.target.value)} placeholder="什么情况下算达成？尽量写得清楚可判断" /></label><label className="field wide"><span>成就介绍</span><textarea rows={3} maxLength={3000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="记录它为什么重要、背后的故事或纪念意义" /></label><div className="field wide"><span>成就图标</span><div className="achievement-icon-picker">{achievementPresetIcons.map((preset) => <button type="button" key={preset} className={!iconUpload && icon.type === "preset" && icon.value === preset ? "active" : ""} onClick={() => { setIcon({ type: "preset", value: preset }); setIconUpload(null); }}>{preset}</button>)}<label className={cn("custom-icon-upload", icon.type === "upload" && "active")}><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "icon")} /><AchievementIcon achievement={achievement} preview={iconPreview} /><small>上传</small></label></div></div><label className="field"><span>经验值</span><input type="number" required min={1} max={10000} value={experience} onChange={(event) => setExperience(Number(event.target.value))} /><small className={cn("rarity-preview", `rarity-${rarity.id}`)}>当前稀有度：{rarity.name}</small></label><div className="field"><span>快速选择</span><div className="xp-presets">{[50, 100, 200, 300, 500, 1000].map((value) => <button type="button" key={value} className={experience === value ? "active" : ""} onClick={() => setExperience(value)}>{value}</button>)}</div></div><label className="field"><span>达成状态</span><select value={status} onChange={(event) => { const next = event.target.value as Achievement["status"]; setStatus(next); if (next === "achieved" && !achievedTime) setAchievedTime(toLocalDateTimeInput(new Date().toISOString())); }}><option value="locked">待解锁</option><option value="achieved">已达成</option></select></label><label className="field"><span>达成时间</span><input type="datetime-local" required={status === "achieved"} disabled={status !== "achieved"} value={achievedTime} onChange={(event) => setAchievedTime(event.target.value)} /><small>{status === "achieved" ? "可填写过去的实际达成时间" : "选择已达成后即可填写"}</small></label><div className="field wide"><span>展示图片（可选）</span>{photos.length > 0 && <div className="achievement-photo-library"><small>从图片档案选择</small><div>{photos.map((photo) => <button type="button" key={photo.id} className={imagePath === photo.assetPath && !imageUpload ? "active" : ""} title={photo.name} onClick={() => selectArchivedPhoto(photo)}><img src={photoAssetUrl(photo.assetPath, true)} alt="" /><span>{photo.name}</span></button>)}</div></div>}{imagePreview ? <div className="achievement-image-preview"><img src={imagePreview} alt="成就展示预览" /><button type="button" onClick={() => { setImageUpload(null); setImagePath(null); }}>移除图片</button></div> : <label className="achievement-image-upload"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} /><span>＋</span><strong>从本地上传纪念图片</strong><small>支持手机原图，较大图片上传时间会更久</small></label>}{imagePreview && <label className="replace-image"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} />从本地更换</label>}</div>{error && <p className="form-error wide">{error}</p>}</div><div className="drawer-foot"><div>{achievement && onDelete && <>{confirmDelete ? <span className="delete-confirm">确定删除？ <button type="button" onClick={() => void onDelete()}>确认</button><button type="button" onClick={() => setConfirmDelete(false)}>取消</button></span> : <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>删除成就</button>}</>}</div><div><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving || !name.trim() || !condition.trim() || (status === "achieved" && !achievedTime)}>{saving ? "保存中…" : "保存成就"}</button></div></div></form></div>;
 }
 
 function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onOpenTasks: (id: string) => void }) {

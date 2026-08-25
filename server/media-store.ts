@@ -1,10 +1,11 @@
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { ValidationError } from "./store";
 
 export interface MediaObjectStore {
   put(objectKey: string, content: Buffer): Promise<void>;
   read(objectKey: string): Promise<Buffer>;
+  remove(objectKey: string): Promise<void>;
 }
 
 export class LocalMediaObjectStore implements MediaObjectStore {
@@ -49,5 +50,11 @@ export class LocalMediaObjectStore implements MediaObjectStore {
     const target = this.resolveObjectKey(objectKey);
     await this.assertPathHasNoLinks(objectKey, true);
     return readFile(target);
+  }
+
+  async remove(objectKey: string) {
+    const target = this.resolveObjectKey(objectKey);
+    await this.assertPathHasNoLinks(objectKey, true);
+    await rm(target, { force: true });
   }
 }

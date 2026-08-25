@@ -131,3 +131,36 @@ test("SQLite 批量操作失败时不会留下部分任务或历史事件", asyn
     await dispose(fixture);
   }
 });
+
+test("SQLite 图片档案创建默认拍摄感想并可追加时间线", async () => {
+  const fixture = await isolatedStore();
+  try {
+    let state = fixture.store.getState();
+    const photo = await fixture.store.createPhoto({
+      name: "西贡海边",
+      category: "旅行",
+      assetPath: "uploads/photos/photo-11111111-1111-1111-1111-111111111111.jpg",
+      sha256: "a".repeat(64),
+      mimeType: "image/jpeg",
+      byteSize: 18 * 1024 * 1024,
+      width: 6000,
+      height: 4000,
+      capturedAt: "2025-04-03T09:30:00.000Z",
+      location: "香港 · 西贡",
+      captureThought: "",
+    }, state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photos.find((item) => item.id === photo.id)?.category, "旅行");
+    const capture = state.photoReflections.find((item) => item.photoId === photo.id);
+    assert.equal(capture?.kind, "capture");
+    assert.equal(capture?.content, "");
+    await fixture.store.addPhotoReflection(photo.id, "多年后再看，仍然记得海风。", "2026-08-25T10:00:00.000Z", state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photoReflections.filter((item) => item.photoId === photo.id).length, 2);
+    await fixture.store.updatePhoto(photo.id, { name: "西贡的海", category: "旧日旅行" }, state.version);
+    assert.equal(fixture.store.getState().photos.find((item) => item.id === photo.id)?.name, "西贡的海");
+    await assert.rejects(() => fixture.store.createPhoto({ ...photo, assetPath: "uploads/photos/photo-22222222-2222-2222-2222-222222222222.jpg", name: "重复" }, fixture.store.getState().version), ConflictError);
+  } finally {
+    await dispose(fixture);
+  }
+});
