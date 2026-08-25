@@ -629,7 +629,12 @@ else {
     }
     activeDataDir = dataDir;
     firstRunVisible = shouldShowFirstRun(preferencesPath, initializationKind === "initialized");
-    dataService = await createDesktopDataService({ dataDir, backupRoot: backupsDir, imageProcessor });
+    dataService = await createDesktopDataService({
+      dataDir,
+      backupRoot: backupsDir,
+      imageProcessor,
+      storageMode: process.env.DAYFLOW_STORAGE === "sqlite" ? "sqlite" : "yaml",
+    });
     await configureRendererProtocol();
     configureDataProtocol();
     configureDataIpc();

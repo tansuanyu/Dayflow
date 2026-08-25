@@ -190,3 +190,56 @@ test("损坏的完整快照会被标记并拒绝恢复", async () => {
     service.dispose();
   }
 });
+
+test("SQLite 模式首次迁移先备份 YAML，并支持数据库与上传资源的完整恢复", async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-sqlite-ipc-"));
+  const dataDir = path.join(temporaryRoot, "data");
+  const backupRoot = path.join(temporaryRoot, "snapshots");
+  await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
+  await mkdir(path.join(dataDir, "uploads", "cover"), { recursive: true });
+  await writeFile(path.join(dataDir, "uploads", "cover", "archived.txt"), "snapshot asset", "utf8");
+  const yamlBefore = await Promise.all(["tasks.yaml", "projects.yaml", "settings.yaml", "history.yaml", "achievements.yaml"]
+    .map((filename) => readFile(path.join(dataDir, filename), "utf8")));
+
+  const service = await createDesktopDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
+  try {
+    assert.equal(service.storageMode, "sqlite");
+    await access(path.join(dataDir, "dayflow.sqlite3"));
+    const initialCount = service.getState().tasks.length;
+    const firstManifests = await Promise.all((await (await import("node:fs/promises")).readdir(backupRoot))
+      .filter((name) => name.startsWith("Dayflow-backup-"))
+      .map((name) => readFile(path.join(backupRoot, name, "manifest.json"), "utf8").then(JSON.parse)));
+    assert.equal(firstManifests.some((manifest) => manifest.storage === "yaml"), true);
+
+    await service.execute({ type: "task.create", input: { title: "SQLite 快照内任务" }, version: service.getState().version });
+    const snapshot = await service.execute({ type: "maintenance.createBackup", version: service.getState().version });
+    const snapshotName = (snapshot.result as { name: string }).name;
+    await service.execute({ type: "task.create", input: { title: "SQLite 恢复后应消失" }, version: service.getState().version });
+    await writeFile(path.join(dataDir, "uploads", "cover", "archived.txt"), "changed asset", "utf8");
+    await writeFile(path.join(dataDir, "uploads", "cover", "temporary.txt"), "remove me", "utf8");
+    const restored = await service.execute({ type: "maintenance.restoreBackup", name: snapshotName, version: service.getState().version });
+    assert.equal(restored.state.tasks.length, initialCount + 1);
+    assert.equal(restored.state.tasks.some((task) => task.title === "SQLite 快照内任务"), true);
+    assert.equal(restored.state.tasks.some((task) => task.title === "SQLite 恢复后应消失"), false);
+    assert.equal(await readFile(path.join(dataDir, "uploads", "cover", "archived.txt"), "utf8"), "snapshot asset");
+    await assert.rejects(() => access(path.join(dataDir, "uploads", "cover", "temporary.txt")));
+    assert.notEqual((restored.result as { safetyBackup: { name: string } }).safetyBackup.name, snapshotName);
+
+    const listed = (await service.execute({ type: "maintenance.listBackups" })).result as { name: string; valid: boolean }[];
+    assert.equal(listed.find((backup) => backup.name === snapshotName)?.valid, true);
+    assert.equal(listed.some((backup) => backup.valid === false), true);
+  } finally {
+    service.dispose();
+  }
+
+  const yamlAfter = await Promise.all(["tasks.yaml", "projects.yaml", "settings.yaml", "history.yaml", "achievements.yaml"]
+    .map((filename) => readFile(path.join(dataDir, filename), "utf8")));
+  assert.deepEqual(yamlAfter, yamlBefore);
+
+  const reopened = await createDesktopDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
+  try {
+    assert.equal(reopened.getState().tasks.some((task) => task.title === "SQLite 快照内任务"), true);
+  } finally {
+    reopened.dispose();
+  }
+});

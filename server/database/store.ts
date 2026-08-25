@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import { backup, type DatabaseSync } from "node:sqlite";
 import {
   achievementSchema,
   isIsoDate,
@@ -147,6 +147,26 @@ export class SqliteDataStore {
       } catch (error) {
         if (error instanceof DatabaseRevisionConflictError) throw new ConflictError(error.message);
         throw error;
+      }
+    };
+    const queued = this.queue.then(run, run);
+    this.queue = queued.catch(() => undefined);
+    return queued;
+  }
+
+  backupTo(targetPath: string, expectedVersion?: string): Promise<string> {
+    const run = async () => {
+      const expectedRevision = revisionFromVersion(expectedVersion);
+      if (expectedRevision !== undefined && expectedRevision !== this.database.revision) {
+        throw new ConflictError("数据库已被其他页面或 Agent 更新，请刷新后重试");
+      }
+      validateDatabaseState(this.database);
+      await backup(this.database.connection, targetPath);
+      const snapshot = openDayflowDatabase({ path: targetPath, readOnly: true });
+      try {
+        return validateDatabaseState(snapshot).version;
+      } finally {
+        snapshot.close();
       }
     };
     const queued = this.queue.then(run, run);

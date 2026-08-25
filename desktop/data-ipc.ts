@@ -3,6 +3,9 @@ import { access, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } fro
 import path from "node:path";
 import type { DayflowDataCommand } from "../shared/ipc";
 import { ConflictError, createStore, NotFoundError, validateDataDirectory, ValidationError } from "../server/store";
+import { openDayflowDatabase } from "../server/database/database";
+import { createSqliteStore, SqliteDataStore } from "../server/database/store";
+import { validateDatabaseState } from "../server/database/state";
 
 const imageTypes = {
   "image/png": { extension: "png", contentType: "image/png" },
@@ -14,6 +17,9 @@ const maximumImageBytes = 64 * 1024 * 1024;
 const requiredDataFiles = ["tasks.yaml", "projects.yaml", "settings.yaml", "history.yaml", "achievements.yaml"];
 const backupNamePattern = /^Dayflow-backup-\d{8}-\d{6}(?:-\d{3})?(?:-\d+)?$/;
 const fullBackupLimit = 5;
+const sqliteDatabaseFilename = "dayflow.sqlite3";
+
+export type StorageMode = "yaml" | "sqlite";
 
 type ImageProcessor = {
   validate: (content: Buffer) => Promise<void> | void;
@@ -60,11 +66,12 @@ async function backupEntries(backupRoot: string) {
   return Promise.all(entries.filter((entry) => entry.isDirectory() && backupNamePattern.test(entry.name)).map(async (entry) => {
     const directory = path.join(backupRoot, entry.name);
     const stats = await stat(directory);
-    let manifest: { createdAt?: unknown; version?: unknown } = {};
+    let manifest: { createdAt?: unknown; version?: unknown; storage?: unknown } = {};
     try { manifest = JSON.parse(await readFile(path.join(directory, "manifest.json"), "utf8")); } catch { /* Older or damaged snapshots are validated separately. */ }
     const createdAt = typeof manifest.createdAt === "string" && !Number.isNaN(Date.parse(manifest.createdAt)) ? manifest.createdAt : stats.mtime.toISOString();
     const version = typeof manifest.version === "string" ? manifest.version : null;
-    return { name: entry.name, directory, createdAt, version, orderTime: stats.birthtimeMs || stats.mtimeMs };
+    const storage = manifest.storage === "sqlite" ? "sqlite" : "yaml";
+    return { name: entry.name, directory, createdAt, version, storage, orderTime: stats.birthtimeMs || stats.mtimeMs };
   }));
 }
 
@@ -73,12 +80,23 @@ async function pruneFullBackups(backupRoot: string) {
   await Promise.all(entries.slice(fullBackupLimit).map((entry) => rm(entry.directory, { recursive: true, force: true })));
 }
 
-async function listFullBackups(backupRoot: string) {
+async function validateSqliteSnapshot(directory: string) {
+  await assertNoLinkedEntries(directory);
+  const database = openDayflowDatabase({ path: path.join(directory, sqliteDatabaseFilename), readOnly: true });
+  try {
+    return validateDatabaseState(database);
+  } finally {
+    database.close();
+  }
+}
+
+async function listFullBackups(backupRoot: string, storageMode: StorageMode) {
   const entries = (await backupEntries(backupRoot)).sort((left, right) => right.orderTime - left.orderTime || right.name.localeCompare(left.name));
   return Promise.all(entries.map(async (entry) => {
     const summary = { name: entry.name, createdAt: entry.createdAt, version: entry.version };
     try {
-      const validated = await validateDataDirectory(entry.directory);
+      if (entry.storage !== storageMode) throw new ValidationError(`该快照属于 ${entry.storage === "sqlite" ? "SQLite" : "YAML"} 模式，不能在当前模式直接恢复`);
+      const validated = storageMode === "sqlite" ? await validateSqliteSnapshot(entry.directory) : await validateDataDirectory(entry.directory);
       return { ...summary, version: entry.version || validated.version, valid: true as const };
     } catch (error) {
       return { ...summary, valid: false as const, reason: error instanceof Error ? error.message : "快照校验失败" };
@@ -117,7 +135,7 @@ async function createFullBackup(dataDir: string, backupRoot: string, version: st
       },
     });
     const createdAt = new Date().toISOString();
-    await writeFile(path.join(temporary, "manifest.json"), `${JSON.stringify({ format: 1, createdAt, version, files: requiredDataFiles }, null, 2)}\n`, "utf8");
+    await writeFile(path.join(temporary, "manifest.json"), `${JSON.stringify({ format: 1, storage: "yaml", createdAt, version, files: requiredDataFiles }, null, 2)}\n`, "utf8");
     await rename(temporary, directory);
     await pruneFullBackups(backupRoot);
     return { name, directory, createdAt };
@@ -125,6 +143,70 @@ async function createFullBackup(dataDir: string, backupRoot: string, version: st
     await rm(temporary, { recursive: true, force: true });
     throw error;
   }
+}
+
+async function createSqliteFullBackup(dataDir: string, backupRoot: string, store: SqliteDataStore, expectedVersion?: string) {
+  const relativeRoot = path.relative(dataDir, backupRoot);
+  if (!relativeRoot || (!relativeRoot.startsWith("..") && !path.isAbsolute(relativeRoot))) {
+    throw new ValidationError("完整备份目录不能位于运行时数据目录内部");
+  }
+  await assertNoLinkedEntries(dataDir);
+  await mkdir(backupRoot, { recursive: true });
+  const { name, directory } = await availableBackupPath(backupRoot);
+  const temporary = path.join(backupRoot, `.creating-${process.pid}-${Date.now()}`);
+  try {
+    await mkdir(temporary, { recursive: false });
+    const version = await store.backupTo(path.join(temporary, sqliteDatabaseFilename), expectedVersion);
+    const uploadsDirectory = path.join(dataDir, "uploads");
+    if ((await stat(uploadsDirectory).catch(() => null))?.isDirectory()) {
+      await cp(uploadsDirectory, path.join(temporary, "uploads"), { recursive: true, errorOnExist: true, force: false });
+    }
+    const createdAt = new Date().toISOString();
+    await writeFile(path.join(temporary, "manifest.json"), `${JSON.stringify({
+      format: 2,
+      storage: "sqlite",
+      createdAt,
+      version,
+      database: sqliteDatabaseFilename,
+      uploads: true,
+    }, null, 2)}\n`, "utf8");
+    await rename(temporary, directory);
+    await pruneFullBackups(backupRoot);
+    return { name, directory, createdAt };
+  } catch (error) {
+    await rm(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function pathExists(target: string) {
+  try {
+    await access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function initializeSqliteStore(dataDir: string, backupRoot: string | null) {
+  const databasePath = path.join(dataDir, sqliteDatabaseFilename);
+  if (await pathExists(databasePath)) return createSqliteStore({ databasePath });
+  if (!backupRoot) throw new ValidationError("首次启用 SQLite 前必须配置完整备份目录");
+
+  const yamlState = await validateDataDirectory(dataDir);
+  await createFullBackup(dataDir, backupRoot, yamlState.version);
+  const temporaryPath = path.join(dataDir, `.migrating-${process.pid}-${Date.now()}-${sqliteDatabaseFilename}`);
+  try {
+    const imported = await createSqliteStore({ databasePath: temporaryPath, importYamlDirectory: dataDir });
+    imported.dispose();
+    await rename(temporaryPath, databasePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true });
+    await rm(`${temporaryPath}-wal`, { force: true });
+    await rm(`${temporaryPath}-shm`, { force: true });
+    throw error;
+  }
+  return createSqliteStore({ databasePath });
 }
 
 async function decodeImageDataUrl(dataUrl: unknown, missingMessage: string, invalidMessage: string, imageProcessor?: ImageProcessor) {
@@ -167,13 +249,38 @@ export function errorCode(error: unknown): "CONFLICT" | "NOT_FOUND" | "VALIDATIO
   return "INTERNAL";
 }
 
-export async function createDesktopDataService(options: { dataDir: string; backupRoot?: string; imageProcessor?: ImageProcessor; watchFiles?: boolean }) {
+export async function createDesktopDataService(options: {
+  dataDir: string;
+  backupRoot?: string;
+  imageProcessor?: ImageProcessor;
+  watchFiles?: boolean;
+  storageMode?: StorageMode;
+}) {
   const dataDir = path.resolve(options.dataDir);
   const backupRoot = options.backupRoot ? path.resolve(options.backupRoot) : null;
+  const storageMode = options.storageMode ?? "yaml";
   const achievementUploadsDir = path.join(dataDir, "uploads", "achievements");
   const achievementThumbnailDir = path.join(dataDir, "cache", "achievement-thumbnails");
   const coverUploadsDir = path.join(dataDir, "uploads", "cover");
-  const store = await createStore({ dataDir, watchFiles: options.watchFiles ?? true });
+  type RuntimeStore = Awaited<ReturnType<typeof createStore>> | SqliteDataStore;
+  let store: RuntimeStore = storageMode === "sqlite"
+    ? await initializeSqliteStore(dataDir, backupRoot)
+    : await createStore({ dataDir, watchFiles: options.watchFiles ?? true });
+  const listeners = new Set<(state: ReturnType<RuntimeStore["getState"]>) => void>();
+  let unsubscribeFromStore = store.subscribe((state) => {
+    for (const listener of listeners) listener(state);
+  });
+
+  function replaceStore(nextStore: RuntimeStore, currentAlreadyDisposed = false) {
+    unsubscribeFromStore();
+    if (!currentAlreadyDisposed) store.dispose();
+    store = nextStore;
+    unsubscribeFromStore = store.subscribe((state) => {
+      for (const listener of listeners) listener(state);
+    });
+    const state = store.getState();
+    for (const listener of listeners) listener(state);
+  }
 
   async function saveAchievementAsset(dataUrl: unknown, kind: unknown) {
     if (kind !== "icon" && kind !== "image") throw new ValidationError("图片用途无效");
@@ -192,6 +299,66 @@ export async function createDesktopDataService(options: { dataDir: string; backu
     return `uploads/cover/${filename}`;
   }
 
+  async function restoreSqliteBackup(snapshot: string, expectedVersion: string | undefined) {
+    if (!backupRoot || !(store instanceof SqliteDataStore)) throw new ValidationError("当前运行模式不支持 SQLite 快照恢复");
+    const manifest = JSON.parse(await readFile(path.join(snapshot, "manifest.json"), "utf8")) as { storage?: unknown };
+    if (manifest.storage !== "sqlite") throw new ValidationError("该快照不是 SQLite 完整备份");
+    await validateSqliteSnapshot(snapshot);
+
+    const safetyBackup = await createSqliteFullBackup(dataDir, backupRoot, store, expectedVersion);
+    const databasePath = path.join(dataDir, sqliteDatabaseFilename);
+    const uploadsPath = path.join(dataDir, "uploads");
+    const token = `${process.pid}-${Date.now()}`;
+    const stagedDatabase = path.join(dataDir, `.restoring-${token}-${sqliteDatabaseFilename}`);
+    const stagedUploads = path.join(dataDir, `.restoring-${token}-uploads`);
+    const rollbackDatabase = path.join(dataDir, `.rollback-${token}-${sqliteDatabaseFilename}`);
+    const rollbackUploads = path.join(dataDir, `.rollback-${token}-uploads`);
+    const snapshotUploads = path.join(snapshot, "uploads");
+    const hasSnapshotUploads = (await stat(snapshotUploads).catch(() => null))?.isDirectory() ?? false;
+    const hadUploads = (await stat(uploadsPath).catch(() => null))?.isDirectory() ?? false;
+
+    await cp(path.join(snapshot, sqliteDatabaseFilename), stagedDatabase, { errorOnExist: true, force: false });
+    if (hasSnapshotUploads) await cp(snapshotUploads, stagedUploads, { recursive: true, errorOnExist: true, force: false });
+    unsubscribeFromStore();
+    store.dispose();
+    let databaseMoved = false;
+    let uploadsMoved = false;
+    try {
+      await rm(`${databasePath}-wal`, { force: true });
+      await rm(`${databasePath}-shm`, { force: true });
+      await rename(databasePath, rollbackDatabase);
+      databaseMoved = true;
+      if (hadUploads) {
+        await rename(uploadsPath, rollbackUploads);
+        uploadsMoved = true;
+      }
+      await rename(stagedDatabase, databasePath);
+      if (hasSnapshotUploads) await rename(stagedUploads, uploadsPath);
+      const restoredStore = await createSqliteStore({ databasePath });
+      replaceStore(restoredStore, true);
+      await rm(rollbackDatabase, { force: true });
+      await rm(rollbackUploads, { recursive: true, force: true });
+      return { safetyBackup, version: store.getState().version };
+    } catch (error) {
+      await rm(databasePath, { force: true });
+      await rm(`${databasePath}-wal`, { force: true });
+      await rm(`${databasePath}-shm`, { force: true });
+      await rm(uploadsPath, { recursive: true, force: true });
+      if (databaseMoved) await rename(rollbackDatabase, databasePath);
+      if (uploadsMoved) await rename(rollbackUploads, uploadsPath);
+      store = await createSqliteStore({ databasePath });
+      unsubscribeFromStore = store.subscribe((state) => {
+        for (const listener of listeners) listener(state);
+      });
+      throw error;
+    } finally {
+      await rm(stagedDatabase, { force: true });
+      await rm(stagedUploads, { recursive: true, force: true });
+      await rm(rollbackDatabase, { force: true });
+      await rm(rollbackUploads, { recursive: true, force: true });
+    }
+  }
+
   async function execute(input: unknown) {
     validateCommand(input);
     const command = input;
@@ -201,18 +368,22 @@ export async function createDesktopDataService(options: { dataDir: string; backu
       case "validate": result = await store.validate(); break;
       case "maintenance.createBackup": {
         if (!backupRoot) throw new ValidationError("当前运行模式未配置完整备份目录");
-        result = await store.withValidatedData(version, () => createFullBackup(dataDir, backupRoot, store.getState().version));
+        result = storageMode === "sqlite"
+          ? await createSqliteFullBackup(dataDir, backupRoot, store as SqliteDataStore, version)
+          : await (store as Awaited<ReturnType<typeof createStore>>).withValidatedData(version, () => createFullBackup(dataDir, backupRoot, store.getState().version));
         break;
       }
       case "maintenance.listBackups": {
         if (!backupRoot) throw new ValidationError("当前运行模式未配置完整备份目录");
-        result = await listFullBackups(backupRoot);
+        result = await listFullBackups(backupRoot, storageMode);
         break;
       }
       case "maintenance.restoreBackup": {
         if (!backupRoot) throw new ValidationError("当前运行模式未配置完整备份目录");
         const snapshot = await backupDirectory(backupRoot, command.name);
-        result = await store.restoreDataDirectory(snapshot, version, () => createFullBackup(dataDir, backupRoot, store.getState().version));
+        result = storageMode === "sqlite"
+          ? await restoreSqliteBackup(snapshot, version)
+          : await (store as Awaited<ReturnType<typeof createStore>>).restoreDataDirectory(snapshot, version, () => createFullBackup(dataDir, backupRoot, store.getState().version));
         break;
       }
       case "task.create": result = await store.createTask(command.input, version); break;
@@ -266,10 +437,18 @@ export async function createDesktopDataService(options: { dataDir: string; backu
   }
 
   return {
+    storageMode,
     getState: () => store.getState(),
     execute,
     readAsset,
-    subscribe: (listener: Parameters<typeof store.subscribe>[0]) => store.subscribe(listener),
-    dispose: () => store.dispose(),
+    subscribe: (listener: (state: ReturnType<RuntimeStore["getState"]>) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose: () => {
+      unsubscribeFromStore();
+      listeners.clear();
+      store.dispose();
+    },
   };
 }
