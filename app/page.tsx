@@ -945,12 +945,15 @@ function AppUnlockDialog({ onClose, onUnlocked }: { onClose: () => void; onUnloc
 }
 
 function ThemeColorDialog({ color, onClose, onSelect }: { color: string; onClose: () => void; onSelect: (color: string) => Promise<boolean> }) {
+  const [draftColor, setDraftColor] = useState(color);
   const [saving, setSaving] = useState(false);
-  const choose = async (nextColor: string) => {
+  const confirm = async (event: FormEvent) => {
+    event.preventDefault();
+    if (draftColor.toLowerCase() === color.toLowerCase()) { onClose(); return; }
     setSaving(true);
-    if (!(await onSelect(nextColor))) setSaving(false);
+    if (!(await onSelect(draftColor))) setSaving(false);
   };
-  return <div className="overlay theme-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><section className="dialog theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-title"><div className="drawer-head"><div><p className="eyebrow">DAYFLOW APPEARANCE</p><h2 id="theme-title">调整全局主题颜色</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="theme-dialog-preview" style={{ "--preview-color": color } as CSSProperties}><span>D</span><div><strong>Dayflow</strong><small>窗口与封面同步预览</small></div></div><div className="theme-preset-grid">{themeColorPresets.map((preset) => <button type="button" key={preset} className={color.toLowerCase() === preset ? "active" : ""} style={{ "--swatch": preset } as CSSProperties} disabled={saving} aria-label={`使用主题色 ${preset}`} onClick={() => void choose(preset)}><i /><span>{preset === "#167d72" ? "默认" : preset}</span></button>)}</div><label className="theme-custom-picker"><div><strong>自定义颜色</strong><small>打开系统调色板选择任意颜色</small></div><input type="color" value={color} disabled={saving} onChange={(event) => void choose(event.target.value)} /></label><p className="theme-dialog-note">项目自身的标识颜色保持独立，不会被全局主题覆盖。</p></section></div>;
+  return <div className="overlay theme-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="dialog theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-title" onSubmit={(event) => void confirm(event)}><div className="drawer-head"><div><p className="eyebrow">DAYFLOW APPEARANCE</p><h2 id="theme-title">调整全局主题颜色</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="theme-dialog-preview" style={{ "--preview-color": draftColor } as CSSProperties}><span>D</span><div><strong>Dayflow</strong><small>当前为预览，确定后应用</small></div></div><div className="theme-preset-grid">{themeColorPresets.map((preset) => <button type="button" key={preset} className={draftColor.toLowerCase() === preset ? "active" : ""} style={{ "--swatch": preset } as CSSProperties} disabled={saving} aria-label={`预览主题色 ${preset}`} onClick={() => setDraftColor(preset)}><i /><span>{preset === "#167d72" ? "默认" : preset}</span></button>)}</div><label className="theme-custom-picker"><div><strong>自定义颜色</strong><small>可在调色盘中自由选取，确定后才会应用</small></div><input type="color" value={draftColor} disabled={saving} onChange={(event) => setDraftColor(event.target.value)} /></label><p className="theme-dialog-note">项目自身的标识颜色保持独立，不会被全局主题覆盖。</p><div className="dialog-foot theme-dialog-foot"><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving}>{saving ? "正在应用…" : "确定"}</button></div></form></div>;
 }
 
 function FirstRunGuide({ onComplete }: { onComplete: () => Promise<void> }) {
