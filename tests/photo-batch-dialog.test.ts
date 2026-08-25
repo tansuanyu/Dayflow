@@ -9,6 +9,7 @@ const callbacks = {
   onClose: () => undefined,
   onStart: async () => undefined,
   onStatus: async () => true,
+  onCancel: async () => true,
 };
 
 test("批量目录选择后显示应用内类别确认窗口", () => {
@@ -55,5 +56,6 @@ test("批量导入窗口展示进度、分类统计和暂停操作", () => {
   assert.match(html, /4<\/strong><span>已导入/);
   assert.match(html, /1<\/strong><span>重复跳过/);
   assert.match(html, /暂停导入/);
+  assert.match(html, /取消导入/);
   assert.match(html, /后台运行/);
 });

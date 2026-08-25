@@ -342,8 +342,11 @@ export async function createDesktopDataService(options: {
 
   async function inspectPhotoBuffer(content: Buffer, extension: string) {
     const normalized = extension.toLowerCase() === "jpeg" ? "jpg" : extension.toLowerCase();
-    const type = Object.values(imageTypes).find((value) => value.extension === normalized);
-    if (!type || content.length > maximumImageBytes || !content.length || !imageSignatureMatches(content, normalized)) throw new ValidationError("图片内容损坏或格式不受支持");
+    const declaredType = Object.values(imageTypes).find((value) => value.extension === normalized);
+    const type = declaredType && imageSignatureMatches(content, declaredType.extension)
+      ? declaredType
+      : Object.values(imageTypes).find((value) => imageSignatureMatches(content, value.extension));
+    if (!type || content.length > maximumImageBytes || !content.length) throw new ValidationError("图片内容损坏或格式不受支持");
     try {
       const metadata = await options.imageProcessor?.validate(content);
       return { type, width: metadata?.width || 1, height: metadata?.height || 1, capturedAt: metadata?.capturedAt || null, latitude: metadata?.latitude ?? null, longitude: metadata?.longitude ?? null };
@@ -555,6 +558,11 @@ export async function createDesktopDataService(options: {
       case "photo.batchResume": {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
         result = await store.setPhotoImportJobStatus(command.jobId, "active", version);
+        break;
+      }
+      case "photo.batchCancel": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.cancelPhotoImportJob(command.jobId, version);
         break;
       }
       case "settings.themeColor": result = await store.setThemeColor(command.color, version); break;

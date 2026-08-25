@@ -143,6 +143,70 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
   }
 });
 
+test("SQLite 批量目录导入可取消剩余队列并保留已经导入的照片", async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-batch-cancel-"));
+  const dataDir = path.join(temporaryRoot, "data");
+  const sourceDir = path.join(temporaryRoot, "source");
+  await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
+  await mkdir(sourceDir, { recursive: true });
+  await writeFile(path.join(sourceDir, "one.png"), Buffer.from("iVBORw0KGgo=", "base64"));
+  await writeFile(path.join(sourceDir, "two.png"), Buffer.from("iVBORw0KGgoAAA=", "base64"));
+  const service = await createDesktopDataService({
+    dataDir,
+    storageMode: "sqlite",
+    backupRoot: path.join(temporaryRoot, "backups"),
+    watchFiles: false,
+    imageProcessor: {
+      validate: () => ({ width: 200, height: 100, capturedAt: null, latitude: null, longitude: null }),
+      thumbnail: () => Buffer.from("thumbnail"),
+    },
+  });
+  try {
+    let response = await service.execute({ type: "photo.batchScan", directory: sourceDir, category: "待取消", version: service.getState().version });
+    const jobId = (response.result as { id: string }).id;
+    response = await service.execute({ type: "photo.batchProcessNext", jobId, version: response.state.version });
+    const importedPhoto = response.state.photos[0];
+    assert.equal(response.state.photoImportJobs[0].pending, 1);
+    response = await service.execute({ type: "photo.batchCancel", jobId, version: response.state.version });
+    assert.equal((response.result as { pending: number }).pending, 1);
+    assert.equal(response.state.photoImportJobs.length, 0);
+    assert.equal(response.state.photos.length, 1);
+    await access(path.join(dataDir, importedPhoto.assetPath));
+  } finally {
+    service.dispose();
+  }
+});
+
+test("SQLite 目录导入按真实签名识别扩展名错误的本地图片", async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-signature-"));
+  const dataDir = path.join(temporaryRoot, "data");
+  const sourceDir = path.join(temporaryRoot, "source");
+  await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
+  await mkdir(sourceDir, { recursive: true });
+  await writeFile(path.join(sourceDir, "actually-png.jpg"), Buffer.from("iVBORw0KGgo=", "base64"));
+  const service = await createDesktopDataService({
+    dataDir,
+    storageMode: "sqlite",
+    backupRoot: path.join(temporaryRoot, "backups"),
+    watchFiles: false,
+    imageProcessor: {
+      validate: () => ({ width: 1200, height: 853, capturedAt: null, latitude: null, longitude: null }),
+      thumbnail: () => Buffer.from("thumbnail"),
+    },
+  });
+  try {
+    let response = await service.execute({ type: "photo.batchScan", directory: sourceDir, category: "签名识别", version: service.getState().version });
+    const jobId = (response.result as { id: string }).id;
+    response = await service.execute({ type: "photo.batchProcessNext", jobId, version: response.state.version });
+    assert.equal(response.state.photoImportJobs[0].failed, 0);
+    assert.equal(response.state.photoImportJobs[0].imported, 1);
+    assert.equal(response.state.photos[0].mimeType, "image/png");
+    assert.match(response.state.photos[0].assetPath, /\.png$/);
+  } finally {
+    service.dispose();
+  }
+});
+
 test("完整备份复制 YAML 与上传资源，但不嵌套缓存和滚动备份", async () => {
   const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-full-backup-"));
   const dataDir = path.join(temporaryRoot, "data");

@@ -28,6 +28,7 @@ export type DayflowDataCommand =
   | { type: "photo.batchProcessNext"; jobId: string; version?: string }
   | { type: "photo.batchPause"; jobId: string; version?: string }
   | { type: "photo.batchResume"; jobId: string; version?: string }
+  | { type: "photo.batchCancel"; jobId: string; version?: string }
   | { type: "settings.themeColor"; color: string; version?: string }
   | { type: "settings.closeBehavior"; behavior: "ask" | "tray" | "quit"; version?: string }
   | { type: "settings.coverBackground"; dataUrl?: string | null; mode: "image" | "wallpaper_engine"; version?: string };

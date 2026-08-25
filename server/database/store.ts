@@ -575,6 +575,18 @@ export class SqliteDataStore {
     });
   }
 
+  cancelPhotoImportJob(jobId: string, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const job = connection.prepare(`SELECT id, total, imported, skipped, failed,
+        (SELECT COUNT(*) FROM photo_import_items WHERE job_id = photo_import_jobs.id AND status = 'pending') AS pending
+        FROM photo_import_jobs WHERE id = ?`).get(jobId) as { id: string; total: number; imported: number; skipped: number; failed: number; pending: number } | undefined;
+      if (!job) throw new NotFoundError("未找到批量导入任务");
+      if (!job.pending) throw new ValidationError("该导入任务已经完成");
+      connection.prepare("DELETE FROM photo_import_jobs WHERE id = ?").run(jobId);
+      return job;
+    });
+  }
+
   completePhotoImportItem(itemId: string, outcome: "imported" | "skipped" | "failed", error: string | null, expectedVersion?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const item = connection.prepare("SELECT job_id AS jobId, status FROM photo_import_items WHERE id = ?").get(itemId) as { jobId: string; status: string } | undefined;

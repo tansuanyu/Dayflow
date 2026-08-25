@@ -159,7 +159,9 @@ export default function Home() {
   const [closeDialogVisible, setCloseDialogVisible] = useState(false);
   const latestLoad = useRef(0);
   const toastTimer = useRef<number | null>(null);
-  const batchProcessing = useRef(false);
+  const latestState = useRef<AppState>(emptyState);
+  const batchProcessing = useRef<Promise<void> | null>(null);
+  const cancellingPhotoJobs = useRef(new Set<string>());
 
   const navigate = (next: View) => {
     setView(next);
@@ -168,6 +170,7 @@ export default function Home() {
 
   const today = todayInTimezone(state.settings.timezone);
   const applyState = useCallback((nextState: AppState) => {
+    latestState.current = nextState;
     setState(nextState);
     const taskIds = new Set(nextState.tasks.map((task) => task.id));
     setSelected((current) => {
@@ -259,7 +262,7 @@ export default function Home() {
   const executeData = async (command: DayflowDataCommand) => {
     const transport = resolveDayflowDataTransport();
     if (!transport) throw new Error("请通过 Dayflow 独立窗口启动应用");
-    const versioned = command.type === "validate" || command.type === "achievement.saveAsset" ? command : ({ ...command, version: state.version } as DayflowDataCommand);
+    const versioned = command.type === "validate" || command.type === "achievement.saveAsset" ? command : ({ ...command, version: latestState.current.version } as DayflowDataCommand);
     try {
       const response = await transport.execute(versioned);
       applyState(response.state);
@@ -280,21 +283,23 @@ export default function Home() {
   }
 
   useEffect(() => {
-    const job = state.photoImportJobs.find((item) => item.status === "active" && item.pending > 0);
-    if (!job || batchProcessing.current) return;
-    batchProcessing.current = true;
+    const job = state.photoImportJobs.find((item) => item.status === "active" && item.pending > 0 && !cancellingPhotoJobs.current.has(item.id));
+    if (!job) return;
     const timer = window.setTimeout(() => {
-      void executeData({ type: "photo.batchProcessNext", jobId: job.id })
+      if (batchProcessing.current || cancellingPhotoJobs.current.has(job.id)) return;
+      const operation = executeData({ type: "photo.batchProcessNext", jobId: job.id })
+        .then(() => undefined)
         .catch((error) => {
           showToast(error instanceof Error ? error.message : "批量导入中断", 3600);
         })
         .finally(() => {
-          batchProcessing.current = false;
+          if (batchProcessing.current === operation) batchProcessing.current = null;
           void load();
         });
+      batchProcessing.current = operation;
     }, 80);
     return () => window.clearTimeout(timer);
-    // executeData intentionally follows the latest state.version; state changes schedule the next item.
+    // Duplicate state broadcasts may replace this timer; processing is marked busy only after it actually starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.photoImportJobs, state.version]);
 
@@ -576,6 +581,20 @@ export default function Home() {
                     action === "pause" ? "导入已暂停" : "导入已继续",
                   )
                 }
+                onBatchCancel={async (job) => {
+                  cancellingPhotoJobs.current.add(job.id);
+                  try {
+                    await batchProcessing.current;
+                    const result = (await executeData({ type: "photo.batchCancel", jobId: job.id })) as { imported: number; pending: number };
+                    showToast(`导入任务已取消，清除 ${result.pending} 个待处理项${result.imported ? `，保留 ${result.imported} 张已导入图片` : ""}`, 3600);
+                    return true;
+                  } catch (error) {
+                    showToast(error instanceof Error ? error.message : "取消导入失败", 3600);
+                    return false;
+                  } finally {
+                    cancellingPhotoJobs.current.delete(job.id);
+                  }
+                }}
               />
             )}
             {view === "achievements" && (
@@ -1850,7 +1869,7 @@ function photoTimeLabel(value: string | null) {
   }).format(new Date(value));
 }
 
-function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
+function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
@@ -1969,16 +1988,19 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
             setBatchDialog((current) => current && { ...current, jobId: result.id });
           }}
           onStatus={onBatchStatus}
+          onCancel={onBatchCancel}
         />
       )}
     </div>
   );
 }
 
-export function PhotoBatchImportDialog({ directory, categories, defaultCategory, job, waitingForJob, onClose, onStart, onStatus }: { directory: string; categories: string[]; defaultCategory: string; job?: PhotoImportJob; waitingForJob: boolean; onClose: () => void; onStart: (category: string) => Promise<void>; onStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
+export function PhotoBatchImportDialog({ directory, categories, defaultCategory, job, waitingForJob, onClose, onStart, onStatus, onCancel }: { directory: string; categories: string[]; defaultCategory: string; job?: PhotoImportJob; waitingForJob: boolean; onClose: () => void; onStart: (category: string) => Promise<void>; onStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onCancel: (job: PhotoImportJob) => Promise<boolean> }) {
   const [category, setCategory] = useState(defaultCategory);
   const [starting, setStarting] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState("");
   const processed = job ? job.total - job.pending : 0;
   const progress = job?.total ? Math.round((processed / job.total) * 100) : 0;
@@ -2002,6 +2024,17 @@ export function PhotoBatchImportDialog({ directory, categories, defaultCategory,
     if (!changed) setError("导入状态修改失败，请稍后重试");
     else setError("");
     setChangingStatus(false);
+  };
+  const cancel = async () => {
+    if (!job || job.status === "completed") return;
+    setCancelling(true);
+    setError("");
+    const cancelled = await onCancel(job);
+    if (cancelled) onClose();
+    else {
+      setError("取消导入失败，请稍后重试");
+      setCancelling(false);
+    }
   };
   return (
     <div className="overlay photo-batch-overlay" onMouseDown={(event) => event.target === event.currentTarget && !starting && onClose()}>
@@ -2059,6 +2092,12 @@ export function PhotoBatchImportDialog({ directory, categories, defaultCategory,
                 <div><strong>{job.pending}</strong><span>等待处理</span></div>
               </div>
               <p className="photo-batch-note">{job.status === "completed" ? "可以关闭窗口，图片已保存到个人档案。" : job.status === "paused" ? "进度已经保存，之后可以从这里继续。" : "关闭此窗口不会中断导入，可通过图片页的“查看进度”再次打开。"}</p>
+              {confirmingCancel && (
+                <div className="photo-batch-cancel-confirm" role="alert">
+                  <strong>确定取消这次批量导入？</strong>
+                  <span>剩余 {job.pending} 个待处理项会从队列清除；已经导入的 {job.imported} 张图片会保留。</span>
+                </div>
+              )}
             </>
           ) : (
             <div className="photo-batch-scanning" role="status">
@@ -2079,8 +2118,15 @@ export function PhotoBatchImportDialog({ directory, categories, defaultCategory,
             </>
           ) : job && job.status !== "completed" ? (
             <>
-              <button type="button" className="secondary" onClick={onClose}>后台运行</button>
-              <button type="button" className="primary" disabled={changingStatus} onClick={() => void changeStatus()}>{changingStatus ? "处理中…" : job.status === "paused" ? "继续导入" : "暂停导入"}</button>
+              <button type="button" className={confirmingCancel ? "danger-button" : "danger-link"} disabled={changingStatus || cancelling} onClick={() => confirmingCancel ? void cancel() : setConfirmingCancel(true)}>{cancelling ? "正在取消…" : confirmingCancel ? "确认取消" : "取消导入"}</button>
+              {confirmingCancel ? (
+                <button type="button" className="secondary" disabled={cancelling} onClick={() => setConfirmingCancel(false)}>返回</button>
+              ) : (
+                <>
+                  <button type="button" className="secondary" disabled={cancelling} onClick={onClose}>后台运行</button>
+                  <button type="button" className="primary" disabled={changingStatus || cancelling} onClick={() => void changeStatus()}>{changingStatus ? "处理中…" : job.status === "paused" ? "继续导入" : "暂停导入"}</button>
+                </>
+              )}
             </>
           ) : (
             <button type="button" className="primary" onClick={onClose}>完成</button>
