@@ -1,0 +1,8 @@
+schemaVersion: 1
+timezone: Asia/Shanghai
+weekStartsOn: monday
+backupLimit: 20
+themeColor: "#167d72"
+closeBehavior: ask
+coverBackgroundPath: null
+coverBackgroundMode: image

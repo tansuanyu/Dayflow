@@ -1,0 +1,82 @@
+import type { Achievement, AppState, Project, Task } from "./model";
+
+export type DayflowDataCommand =
+  | { type: "validate" }
+  | { type: "maintenance.createBackup"; version?: string }
+  | { type: "maintenance.listBackups"; version?: string }
+  | { type: "maintenance.restoreBackup"; name: string; version?: string }
+  | { type: "task.create"; input: Partial<Task> & Pick<Task, "title">; version?: string }
+  | { type: "task.update"; id: string; input: Partial<Task>; version?: string }
+  | { type: "task.delete"; id: string; version?: string }
+  | { type: "task.action"; id: string; action: "complete" | "skip" | "reopen"; occurrenceDate?: string; completionNote?: string; version?: string }
+  | { type: "task.batch"; ids: string[]; action: "complete" | "archive" | "project" | "tags"; value?: unknown; occurrenceDate?: string; version?: string }
+  | { type: "project.create"; input: Partial<Project> & Pick<Project, "name">; version?: string }
+  | { type: "project.update"; id: string; input: Partial<Project>; version?: string }
+  | { type: "project.delete"; id: string; version?: string }
+  | { type: "achievement.create"; input: Partial<Achievement> & Pick<Achievement, "name" | "condition" | "experience">; version?: string }
+  | { type: "achievement.update"; id: string; input: Partial<Achievement>; version?: string }
+  | { type: "achievement.delete"; id: string; version?: string }
+  | { type: "achievement.status"; id: string; status: "achieved" | "locked"; version?: string }
+  | { type: "achievement.saveAsset"; dataUrl: string; kind: "icon" | "image" }
+  | { type: "settings.themeColor"; color: string; version?: string }
+  | { type: "settings.closeBehavior"; behavior: "ask" | "tray" | "quit"; version?: string }
+  | { type: "settings.coverBackground"; dataUrl?: string | null; mode: "image" | "wallpaper_engine"; version?: string };
+
+export type DayflowDataResult = { result: unknown; state: AppState };
+
+export type DayflowBackupSummary = {
+  name: string;
+  createdAt: string;
+  version: string | null;
+  valid: boolean;
+  reason?: string;
+};
+
+export type WallpaperFileSource =
+  | { available: true; kind: "video" | "image"; url: string }
+  | { available: false; reason: string };
+
+export type DayflowLockStatus = { enabled: boolean; locked: boolean };
+
+export type DayflowDiagnostics = {
+  appVersion: string;
+  electronVersion: string;
+  chromiumVersion: string;
+  platform: string;
+  architecture: string;
+  packaged: boolean;
+  dataDir: string;
+  logsDir: string;
+  backupsDir: string;
+  directWallpaperPlayback: boolean;
+  appLockEnabled: boolean;
+  wallpaper: { available: boolean; sourceType: string; reason?: string };
+};
+
+export type DayflowDirectoryKind = "data" | "logs" | "backups" | "diagnostics";
+
+export type DayflowDesktopBridge = {
+  environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus } | null>;
+  readState: () => Promise<AppState>;
+  execute: (command: DayflowDataCommand) => Promise<DayflowDataResult>;
+  onState: (listener: (state: AppState) => void) => () => void;
+  wallpaperSource: () => Promise<WallpaperFileSource | null>;
+  wallpaperPlaybackStatus: (status: "ready" | "error") => void;
+  lockStatus: () => Promise<DayflowLockStatus>;
+  unlock: (password: string) => Promise<DayflowLockStatus>;
+  setLockPassword: (input: { currentPassword?: string; newPassword: string | null }) => Promise<DayflowLockStatus>;
+  windowDragStart: (point: { x: number; y: number }) => void;
+  windowDragMove: (point: { x: number; y: number }) => void;
+  windowDragEnd: () => void;
+  toggleMaximize: () => Promise<boolean>;
+  onWindowState: (listener: (state: { maximized: boolean; fullscreen: boolean }) => void) => () => void;
+  minimize: () => void;
+  close: () => void;
+  onCloseRequested: (listener: () => void) => () => void;
+  respondToClose: (input: { action: "tray" | "quit" | "cancel"; remember: boolean }) => Promise<boolean>;
+  recoveryAction: (action: "restart" | "logs" | "data" | "quit") => Promise<boolean>;
+  diagnostics: () => Promise<DayflowDiagnostics>;
+  openDirectory: (kind: DayflowDirectoryKind) => Promise<boolean>;
+  exportDiagnostics: () => Promise<{ path: string }>;
+  completeFirstRun: () => Promise<boolean>;
+};

@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import sharp from "sharp";
+
+const require = createRequire(import.meta.url);
+const { imageProcessor } = require("../desktop/image-processor.cjs") as {
+  imageProcessor: { thumbnail(content: Buffer, kind: "icon" | "cover"): Promise<Buffer> };
+};
+
+test("achievement thumbnail applies EXIF orientation before center cropping", async () => {
+  const width = 40;
+  const height = 80;
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 3;
+      const topHalf = y < height / 2;
+      pixels[offset] = topHalf ? 240 : 10;
+      pixels[offset + 1] = 10;
+      pixels[offset + 2] = topHalf ? 10 : 240;
+    }
+  }
+  const source = await sharp(pixels, { raw: { width, height, channels: 3 } })
+    .withMetadata({ orientation: 6 })
+    .jpeg({ quality: 100 })
+    .toBuffer();
+  assert.equal((await sharp(source).metadata()).orientation, 6);
+
+  const thumbnail = await imageProcessor.thumbnail(source, "cover");
+  const { data, info } = await sharp(thumbnail).raw().toBuffer({ resolveWithObject: true });
+  const pixelAt = (x: number, y: number) => {
+    const offset = (y * info.width + x) * info.channels;
+    return [data[offset], data[offset + 1], data[offset + 2]];
+  };
+  const left = pixelAt(Math.floor(info.width * 0.15), Math.floor(info.height / 2));
+  const right = pixelAt(Math.floor(info.width * 0.85), Math.floor(info.height / 2));
+  assert.ok(left[2] > left[0], `expected blue on the left, received ${left.join(",")}`);
+  assert.ok(right[0] > right[2], `expected red on the right, received ${right.join(",")}`);
+});

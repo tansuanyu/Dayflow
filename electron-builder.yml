@@ -1,0 +1,67 @@
+appId: com.dayflow.localplanner
+productName: Dayflow
+copyright: Copyright © 2026 Dayflow
+electronDist: node_modules/electron/dist
+electronLanguages:
+  - zh-CN
+  - en-US
+afterPack: scripts/after-pack.cjs
+
+directories:
+  output: release
+
+files:
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - desktop/wallpaper-engine.cjs
+  - desktop/runtime-data.cjs
+  - desktop/runtime-support.cjs
+  - desktop/preferences.cjs
+  - desktop/app-lock.cjs
+  - desktop/image-processor.cjs
+  - desktop/generated/data-ipc.cjs
+  - package.json
+
+extraFiles:
+  - from: README.md
+    to: README.md
+  - from: RELEASE_NOTES.md
+    to: RELEASE_NOTES.md
+  - from: DAYFLOW_AGENT_GUIDE.md
+    to: DAYFLOW_AGENT_GUIDE.md
+  - from: resources/AGENTS.installed.md
+    to: AGENTS.md
+  - from: resources/Dayflow-Agent.cmd
+    to: Dayflow-Agent.cmd
+
+extraResources:
+  - from: dist
+    to: web
+  - from: resources/web-package.json
+    to: web/package.json
+  - from: resources/default-data
+    to: default-data
+  - from: desktop/generated/task-cli.cjs
+    to: agent/task-cli.cjs
+  - from: dayflow-icon.ico
+    to: dayflow-icon.ico
+
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: dayflow-icon.ico
+  executableName: Dayflow
+  artifactName: ${productName}-${version}-Windows-${arch}-Setup.${ext}
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Dayflow
+  uninstallDisplayName: Dayflow
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
