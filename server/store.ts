@@ -230,6 +230,7 @@ export class DataStore {
       achievements: structuredClone(this.docs.achievements.achievements),
       photos: [],
       photoReflections: [],
+      photoImportJobs: [],
       version: this.version,
       validationErrors: [...this.validationErrors],
     };

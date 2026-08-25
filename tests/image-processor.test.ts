@@ -5,8 +5,19 @@ import sharp from "sharp";
 
 const require = createRequire(import.meta.url);
 const { imageProcessor } = require("../desktop/image-processor.cjs") as {
-  imageProcessor: { thumbnail(content: Buffer, kind: "icon" | "cover"): Promise<Buffer> };
+  imageProcessor: { validate(content: Buffer): Promise<{ width: number; height: number; capturedAt: string | null; latitude: number | null; longitude: number | null }>; thumbnail(content: Buffer, kind: "icon" | "cover"): Promise<Buffer> };
 };
+
+test("photo inspection extracts EXIF capture time", async () => {
+  const source = await sharp({ create: { width: 20, height: 16, channels: 3, background: "#167d72" } })
+    .jpeg()
+    .withExif({ IFD0: { DateTime: "2024:01:02 03:04:05" }, IFD2: { DateTimeOriginal: "2024:01:02 03:04:05" } })
+    .toBuffer();
+  const metadata = await imageProcessor.validate(source);
+  assert.equal(metadata.capturedAt, "2024-01-02T03:04:05.000Z");
+  assert.equal(metadata.width, 20);
+  assert.equal(metadata.height, 16);
+});
 
 test("achievement thumbnail applies EXIF orientation before center cropping", async () => {
   const width = 40;

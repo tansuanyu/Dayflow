@@ -248,4 +248,41 @@ export const dayflowMigrations: readonly DatabaseMigration[] = [
       CREATE UNIQUE INDEX photo_reflections_one_capture_idx ON photo_reflections(photo_id) WHERE kind = 'capture';
     `,
   },
+  {
+    version: 5,
+    name: "photo_exif_and_resumable_imports",
+    sql: `
+      ALTER TABLE photos ADD COLUMN latitude REAL CHECK (latitude IS NULL OR latitude BETWEEN -90 AND 90);
+      ALTER TABLE photos ADD COLUMN longitude REAL CHECK (longitude IS NULL OR longitude BETWEEN -180 AND 180);
+      ALTER TABLE photos ADD COLUMN metadata_source TEXT NOT NULL DEFAULT 'none' CHECK (metadata_source IN ('none', 'exif', 'manual'));
+      ALTER TABLE photo_reflections ADD COLUMN updated_at TEXT;
+      UPDATE photo_reflections SET updated_at = created_at;
+
+      CREATE TABLE photo_import_jobs (
+        id TEXT PRIMARY KEY,
+        root_path TEXT NOT NULL CHECK (length(root_path) BETWEEN 1 AND 1000),
+        category TEXT NOT NULL DEFAULT '未分类' CHECK (length(category) <= 80),
+        status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'completed')),
+        total INTEGER NOT NULL CHECK (total >= 0),
+        imported INTEGER NOT NULL DEFAULT 0 CHECK (imported >= 0),
+        skipped INTEGER NOT NULL DEFAULT 0 CHECK (skipped >= 0),
+        failed INTEGER NOT NULL DEFAULT 0 CHECK (failed >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+
+      CREATE TABLE photo_import_items (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL REFERENCES photo_import_jobs(id) ON UPDATE CASCADE ON DELETE CASCADE,
+        source_path TEXT NOT NULL CHECK (length(source_path) BETWEEN 1 AND 1200),
+        source_name TEXT NOT NULL CHECK (length(source_name) BETWEEN 1 AND 300),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'imported', 'skipped', 'failed')),
+        error TEXT CHECK (error IS NULL OR length(error) <= 1000),
+        position INTEGER NOT NULL CHECK (position >= 0)
+      ) STRICT;
+      CREATE UNIQUE INDEX photo_import_items_job_path_idx ON photo_import_items(job_id, source_path);
+      CREATE INDEX photo_import_items_next_idx ON photo_import_items(job_id, status, position);
+      CREATE INDEX photo_import_jobs_status_updated_idx ON photo_import_jobs(status, updated_at);
+    `,
+  },
 ];

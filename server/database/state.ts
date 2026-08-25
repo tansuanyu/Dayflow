@@ -3,6 +3,7 @@ import {
   achievementSchema,
   historyEventSchema,
   photoReflectionSchema,
+  photoImportJobSchema,
   photoSchema,
   projectSchema,
   settingsDocumentSchema,
@@ -12,6 +13,7 @@ import {
   type HistoryEvent,
   type Photo,
   type PhotoReflection,
+  type PhotoImportJob,
   type Project,
   type Recurrence,
   type Settings,
@@ -27,6 +29,7 @@ export type DatabaseSnapshot = {
   achievements: Achievement[];
   photos: Photo[];
   photoReflections: PhotoReflection[];
+  photoImportJobs: PhotoImportJob[];
 };
 
 function detailsFromJson(value: unknown): Record<string, unknown> | undefined {
@@ -104,16 +107,26 @@ export function readDatabaseSnapshot(connection: DatabaseSync): DatabaseSnapshot
   const photos = (connection.prepare(`
     SELECT id, name, category, asset_path AS assetPath, sha256, mime_type AS mimeType,
            byte_size AS byteSize, width, height, captured_at AS capturedAt, location,
+           latitude, longitude, metadata_source AS metadataSource,
            created_at AS createdAt, updated_at AS updatedAt
     FROM photos ORDER BY position
   `).all() as Photo[]).map((row) => photoSchema.parse(row));
 
   const photoReflections = (connection.prepare(`
-    SELECT id, photo_id AS photoId, kind, content, reflected_at AS reflectedAt, created_at AS createdAt
+    SELECT id, photo_id AS photoId, kind, content, reflected_at AS reflectedAt, created_at AS createdAt,
+           COALESCE(updated_at, created_at) AS updatedAt
     FROM photo_reflections ORDER BY reflected_at, position
   `).all() as PhotoReflection[]).map((row) => photoReflectionSchema.parse(row));
 
-  return { tasks, projects, settings, history, achievements, photos, photoReflections };
+  const photoImportJobs = (connection.prepare(`
+    SELECT jobs.id, jobs.root_path AS rootPath, jobs.category, jobs.status, jobs.total,
+           jobs.imported, jobs.skipped, jobs.failed,
+           (SELECT COUNT(*) FROM photo_import_items items WHERE items.job_id = jobs.id AND items.status = 'pending') AS pending,
+           jobs.created_at AS createdAt, jobs.updated_at AS updatedAt
+    FROM photo_import_jobs jobs ORDER BY jobs.created_at DESC
+  `).all() as PhotoImportJob[]).map((row) => photoImportJobSchema.parse(row));
+
+  return { tasks, projects, settings, history, achievements, photos, photoReflections, photoImportJobs };
 }
 
 export function readAppStateFromDatabase(database: DayflowDatabase): AppState {
@@ -138,6 +151,7 @@ export function validateDatabaseState(database: DayflowDatabase) {
       achievements: snapshot.achievements.length,
       photos: snapshot.photos.length,
       photoReflections: snapshot.photoReflections.length,
+      photoImportJobs: snapshot.photoImportJobs.length,
     },
   };
 }

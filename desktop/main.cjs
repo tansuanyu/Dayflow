@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process uses CommonJS for broad Windows runtime compatibility */
-const { app, BrowserWindow, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } = require("electron");
 const { createHash } = require("node:crypto");
 const { createServer } = require("node:net");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
@@ -521,6 +521,12 @@ else {
       return true;
     })
     : { ok: false, code: "FORBIDDEN", error: "无权打开目录" });
+  ipcMain.handle("dayflow:select-photo-directory", (event) => senderIsMain(event)
+    ? ipcResult(async () => {
+      const selected = await dialog.showOpenDialog(mainWindow, { title: "选择要导入的图片目录", properties: ["openDirectory"] });
+      return selected.canceled ? null : selected.filePaths[0] || null;
+    })
+    : { ok: false, code: "FORBIDDEN", error: "无权选择目录" });
   ipcMain.handle("dayflow:export-diagnostics", (event) => senderIsMain(event)
     ? ipcResult(() => {
       mkdirSync(diagnosticsDir, { recursive: true });

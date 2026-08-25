@@ -77,6 +77,7 @@ test("成就展示图与图标使用不同的中心裁剪缩略图", async () =>
   const thumbnailKinds: string[] = [];
   const service = await createDesktopDataService({
     dataDir,
+    backupRoot: path.join(temporaryRoot, "backups"),
     watchFiles: false,
     imageProcessor: {
       validate: () => undefined,
@@ -95,6 +96,48 @@ test("成就展示图与图标使用不同的中心裁剪缩略图", async () =>
     assert.equal((await service.readAsset("achievement", imageFilename, true)).content.toString(), "thumbnail-cover");
     assert.equal((await service.readAsset("achievement", iconFilename, true)).content.toString(), "thumbnail-icon");
     assert.deepEqual(thumbnailKinds, ["cover", "icon"]);
+  } finally {
+    service.dispose();
+  }
+});
+
+test("SQLite 批量目录导入提取元数据并可暂停续传和删除", async () => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-batch-"));
+  const dataDir = path.join(temporaryRoot, "data");
+  const sourceDir = path.join(temporaryRoot, "source", "nested");
+  await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
+  await mkdir(sourceDir, { recursive: true });
+  const png = Buffer.from("iVBORw0KGgo=", "base64");
+  await writeFile(path.join(sourceDir, "one.png"), png);
+  await writeFile(path.join(sourceDir, "duplicate.png"), png);
+  const service = await createDesktopDataService({
+    dataDir,
+    storageMode: "sqlite",
+    backupRoot: path.join(temporaryRoot, "backups"),
+    watchFiles: false,
+    imageProcessor: {
+      validate: () => ({ width: 200, height: 100, capturedAt: "2024-01-02T03:04:05.000Z", latitude: 22.3, longitude: 114.2 }),
+      thumbnail: () => Buffer.from("thumbnail"),
+    },
+  });
+  try {
+    let response = await service.execute({ type: "photo.batchScan", directory: path.join(temporaryRoot, "source"), category: "旅行", version: service.getState().version });
+    const jobId = (response.result as { id: string }).id;
+    assert.equal(response.state.photoImportJobs[0].pending, 2);
+    response = await service.execute({ type: "photo.batchPause", jobId, version: response.state.version });
+    assert.equal(response.state.photoImportJobs[0].status, "paused");
+    response = await service.execute({ type: "photo.batchResume", jobId, version: response.state.version });
+    response = await service.execute({ type: "photo.batchProcessNext", jobId, version: response.state.version });
+    assert.equal(response.state.photos[0].capturedAt, "2024-01-02T03:04:05.000Z");
+    assert.equal(response.state.photos[0].latitude, 22.3);
+    response = await service.execute({ type: "photo.batchProcessNext", jobId, version: response.state.version });
+    assert.equal(response.state.photoImportJobs[0].status, "completed");
+    assert.equal(response.state.photoImportJobs[0].imported, 1);
+    assert.equal(response.state.photoImportJobs[0].skipped, 1);
+    const photo = response.state.photos[0];
+    response = await service.execute({ type: "photo.delete", id: photo.id, version: response.state.version });
+    assert.equal(response.state.photos.length, 0);
+    await assert.rejects(() => access(path.join(dataDir, photo.assetPath)));
   } finally {
     service.dispose();
   }

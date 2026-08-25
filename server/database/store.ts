@@ -426,7 +426,7 @@ export class SqliteDataStore {
   }
 
   createPhoto(
-    input: Pick<Photo, "name" | "category" | "assetPath" | "sha256" | "mimeType" | "byteSize" | "width" | "height" | "capturedAt" | "location"> & { captureThought?: string },
+    input: Pick<Photo, "name" | "category" | "assetPath" | "sha256" | "mimeType" | "byteSize" | "width" | "height" | "capturedAt" | "location"> & Partial<Pick<Photo, "latitude" | "longitude" | "metadataSource">> & { captureThought?: string },
     expectedVersion?: string,
   ) {
     return this.mutate(expectedVersion, (connection) => {
@@ -439,13 +439,16 @@ export class SqliteDataStore {
         ...input,
         category: input.category.trim() || "未分类",
         location: input.location.trim(),
+        latitude: input.latitude ?? null,
+        longitude: input.longitude ?? null,
+        metadataSource: input.metadataSource || "none",
         createdAt: now,
         updatedAt: now,
       });
       connection.prepare(`
-        INSERT INTO photos (id, name, category, asset_path, sha256, mime_type, byte_size, width, height, captured_at, location, created_at, updated_at, position)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(photo.id, photo.name, photo.category, photo.assetPath, photo.sha256, photo.mimeType, photo.byteSize, photo.width, photo.height, photo.capturedAt, photo.location, photo.createdAt, photo.updatedAt, nextPosition(connection, "photos"));
+        INSERT INTO photos (id, name, category, asset_path, sha256, mime_type, byte_size, width, height, captured_at, location, latitude, longitude, metadata_source, created_at, updated_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(photo.id, photo.name, photo.category, photo.assetPath, photo.sha256, photo.mimeType, photo.byteSize, photo.width, photo.height, photo.capturedAt, photo.location, photo.latitude, photo.longitude, photo.metadataSource, photo.createdAt, photo.updatedAt, nextPosition(connection, "photos"));
       const reflection = photoReflectionSchema.parse({
         id: `photo_reflection_${randomUUID()}`,
         photoId: photo.id,
@@ -453,16 +456,17 @@ export class SqliteDataStore {
         content: input.captureThought?.trim() || "",
         reflectedAt: photo.capturedAt || now,
         createdAt: now,
+        updatedAt: now,
       });
       connection.prepare(`
-        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, position)
-        VALUES (?, ?, ?, ?, ?, ?, 0)
-      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt);
+        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, updated_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt, reflection.updatedAt);
       return photo;
     });
   }
 
-  updatePhoto(id: string, input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>, expectedVersion?: string) {
+  updatePhoto(id: string, input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>, expectedVersion?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const current = readDatabaseSnapshot(connection).photos.find((photo) => photo.id === id);
       if (!current) throw new NotFoundError("未找到照片");
@@ -478,11 +482,12 @@ export class SqliteDataStore {
         height: current.height,
         category: input.category === undefined ? current.category : input.category.trim() || "未分类",
         location: input.location === undefined ? current.location : input.location.trim(),
+        metadataSource: input.latitude !== undefined || input.longitude !== undefined || input.capturedAt !== undefined || input.location !== undefined ? "manual" : current.metadataSource,
         createdAt: current.createdAt,
         updatedAt: new Date().toISOString(),
       });
-      connection.prepare("UPDATE photos SET name = ?, category = ?, captured_at = ?, location = ?, updated_at = ? WHERE id = ?")
-        .run(photo.name, photo.category, photo.capturedAt, photo.location, photo.updatedAt, photo.id);
+      connection.prepare("UPDATE photos SET name = ?, category = ?, captured_at = ?, location = ?, latitude = ?, longitude = ?, metadata_source = ?, updated_at = ? WHERE id = ?")
+        .run(photo.name, photo.category, photo.capturedAt, photo.location, photo.latitude, photo.longitude, photo.metadataSource, photo.updatedAt, photo.id);
       if (input.capturedAt !== undefined) connection.prepare("UPDATE photo_reflections SET reflected_at = ? WHERE photo_id = ? AND kind = 'capture'").run(photo.capturedAt || photo.createdAt, photo.id);
       return photo;
     });
@@ -499,14 +504,88 @@ export class SqliteDataStore {
         content: content.trim(),
         reflectedAt: reflectedAt || now,
         createdAt: now,
+        updatedAt: now,
       });
       if (!reflection.content) throw new ValidationError("感想内容不能为空");
       const row = connection.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS position FROM photo_reflections WHERE photo_id = ?").get(photoId) as { position: number };
       connection.prepare(`
-        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, position)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt, row.position);
+        INSERT INTO photo_reflections (id, photo_id, kind, content, reflected_at, created_at, updated_at, position)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(reflection.id, reflection.photoId, reflection.kind, reflection.content, reflection.reflectedAt, reflection.createdAt, reflection.updatedAt, row.position);
       return reflection;
+    });
+  }
+
+  updateCaptureThought(photoId: string, content: string, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const now = new Date().toISOString();
+      const row = connection.prepare("SELECT id FROM photo_reflections WHERE photo_id = ? AND kind = 'capture'").get(photoId) as { id: string } | undefined;
+      if (!row) throw new NotFoundError("未找到照片的拍摄时想法");
+      const parsed = photoReflectionSchema.shape.content.parse(content.trim());
+      connection.prepare("UPDATE photo_reflections SET content = ?, updated_at = ? WHERE id = ?").run(parsed, now, row.id);
+      return { id: row.id, content: parsed, updatedAt: now };
+    });
+  }
+
+  deletePhoto(id: string, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const photo = readDatabaseSnapshot(connection).photos.find((item) => item.id === id);
+      if (!photo) throw new NotFoundError("未找到照片");
+      if (connection.prepare("SELECT 1 FROM achievements WHERE image_path = ? LIMIT 1").get(photo.assetPath)) {
+        throw new ConflictError("该图片正在被成就使用，请先更换或移除成就展示图片");
+      }
+      const row = connection.prepare("SELECT position FROM photos WHERE id = ?").get(id) as { position: number };
+      connection.prepare("DELETE FROM photos WHERE id = ?").run(id);
+      connection.prepare("UPDATE photos SET position = position - 1 WHERE position > ?").run(row.position);
+      return photo;
+    });
+  }
+
+  createPhotoImportJob(rootPath: string, category: string, files: Array<{ path: string; name: string }>, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      if (!files.length) throw new ValidationError("目录中没有支持的图片");
+      const now = new Date().toISOString();
+      const id = `photo_import_${randomUUID()}`;
+      const cleanCategory = category.trim() || "未分类";
+      connection.prepare(`INSERT INTO photo_import_jobs (id, root_path, category, status, total, imported, skipped, failed, created_at, updated_at)
+        VALUES (?, ?, ?, 'active', ?, 0, 0, 0, ?, ?)`)
+        .run(id, rootPath, cleanCategory, files.length, now, now);
+      const insert = connection.prepare(`INSERT INTO photo_import_items (id, job_id, source_path, source_name, status, error, position)
+        VALUES (?, ?, ?, ?, 'pending', NULL, ?)`);
+      files.forEach((file, position) => insert.run(`photo_import_item_${randomUUID()}`, id, file.path, file.name, position));
+      return { id, total: files.length };
+    });
+  }
+
+  getNextPhotoImportItem(jobId: string) {
+    const job = this.database.connection.prepare("SELECT id, root_path AS rootPath, category, status FROM photo_import_jobs WHERE id = ?").get(jobId) as { id: string; rootPath: string; category: string; status: string } | undefined;
+    if (!job) throw new NotFoundError("未找到批量导入任务");
+    if (job.status !== "active") return { job, item: null };
+    const item = this.database.connection.prepare("SELECT id, source_path AS sourcePath, source_name AS sourceName FROM photo_import_items WHERE job_id = ? AND status = 'pending' ORDER BY position LIMIT 1").get(jobId) as { id: string; sourcePath: string; sourceName: string } | undefined;
+    return { job, item: item || null };
+  }
+
+  setPhotoImportJobStatus(jobId: string, status: "active" | "paused", expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const row = connection.prepare("SELECT status FROM photo_import_jobs WHERE id = ?").get(jobId) as { status: string } | undefined;
+      if (!row) throw new NotFoundError("未找到批量导入任务");
+      if (row.status === "completed") throw new ValidationError("该导入任务已经完成");
+      connection.prepare("UPDATE photo_import_jobs SET status = ?, updated_at = ? WHERE id = ?").run(status, new Date().toISOString(), jobId);
+      return { id: jobId, status };
+    });
+  }
+
+  completePhotoImportItem(itemId: string, outcome: "imported" | "skipped" | "failed", error: string | null, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const item = connection.prepare("SELECT job_id AS jobId, status FROM photo_import_items WHERE id = ?").get(itemId) as { jobId: string; status: string } | undefined;
+      if (!item) throw new NotFoundError("未找到导入文件");
+      if (item.status !== "pending") throw new ConflictError("该文件已经处理");
+      connection.prepare("UPDATE photo_import_items SET status = ?, error = ? WHERE id = ?").run(outcome, error?.slice(0, 1000) || null, itemId);
+      const counter = outcome === "imported" ? "imported" : outcome === "skipped" ? "skipped" : "failed";
+      const pending = (connection.prepare("SELECT COUNT(*) AS count FROM photo_import_items WHERE job_id = ? AND status = 'pending'").get(item.jobId) as { count: number }).count;
+      connection.prepare(`UPDATE photo_import_jobs SET ${counter} = ${counter} + 1, status = ?, updated_at = ? WHERE id = ?`)
+        .run(pending === 0 ? "completed" : "active", new Date().toISOString(), item.jobId);
+      return { jobId: item.jobId, status: pending === 0 ? "completed" : "active", pending };
     });
   }
 

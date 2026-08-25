@@ -91,6 +91,7 @@ function expectedSnapshot(documents: DayflowDocuments) {
     achievements: documents.achievements.achievements,
     photos: [],
     photoReflections: [],
+    photoImportJobs: [],
   };
 }
 

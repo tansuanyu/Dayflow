@@ -18,9 +18,16 @@ export type DayflowDataCommand =
   | { type: "achievement.delete"; id: string; version?: string }
   | { type: "achievement.status"; id: string; status: "achieved" | "locked"; version?: string }
   | { type: "achievement.saveAsset"; dataUrl: string; kind: "icon" | "image" }
-  | { type: "photo.import"; dataUrl: string; input: Pick<Photo, "name" | "category" | "capturedAt" | "location"> & { captureThought?: string }; version?: string }
-  | { type: "photo.update"; id: string; input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>; version?: string }
+  | { type: "photo.inspect"; dataUrl: string }
+  | { type: "photo.import"; dataUrl: string; input: Pick<Photo, "name" | "category" | "capturedAt" | "location"> & Partial<Pick<Photo, "latitude" | "longitude">> & { captureThought?: string }; version?: string }
+  | { type: "photo.update"; id: string; input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>; version?: string }
   | { type: "photo.addReflection"; photoId: string; content: string; reflectedAt?: string; version?: string }
+  | { type: "photo.updateCaptureThought"; photoId: string; content: string; version?: string }
+  | { type: "photo.delete"; id: string; version?: string }
+  | { type: "photo.batchScan"; directory: string; category: string; version?: string }
+  | { type: "photo.batchProcessNext"; jobId: string; version?: string }
+  | { type: "photo.batchPause"; jobId: string; version?: string }
+  | { type: "photo.batchResume"; jobId: string; version?: string }
   | { type: "settings.themeColor"; color: string; version?: string }
   | { type: "settings.closeBehavior"; behavior: "ask" | "tray" | "quit"; version?: string }
   | { type: "settings.coverBackground"; dataUrl?: string | null; mode: "image" | "wallpaper_engine"; version?: string };
@@ -88,6 +95,7 @@ export type DayflowDesktopBridge = DayflowDataTransport & {
   recoveryAction: (action: "restart" | "logs" | "data" | "quit") => Promise<boolean>;
   diagnostics: () => Promise<DayflowDiagnostics>;
   openDirectory: (kind: DayflowDirectoryKind) => Promise<boolean>;
+  selectPhotoDirectory: () => Promise<string | null>;
   exportDiagnostics: () => Promise<{ path: string }>;
   completeFirstRun: () => Promise<boolean>;
 };

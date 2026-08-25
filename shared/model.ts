@@ -85,6 +85,9 @@ export const photoSchema = z.object({
   height: z.number().int().positive(),
   capturedAt: z.string().datetime({ offset: true }).nullable().default(null),
   location: z.string().trim().max(300).default(""),
+  latitude: z.number().min(-90).max(90).nullable().default(null),
+  longitude: z.number().min(-180).max(180).nullable().default(null),
+  metadataSource: z.enum(["none", "exif", "manual"]).default("none"),
   createdAt: z.string().datetime({ offset: true }),
   updatedAt: z.string().datetime({ offset: true }),
 });
@@ -96,6 +99,21 @@ export const photoReflectionSchema = z.object({
   content: z.string().max(4000).default(""),
   reflectedAt: z.string().datetime({ offset: true }),
   createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
+});
+
+export const photoImportJobSchema = z.object({
+  id: z.string().min(3),
+  rootPath: z.string().min(1).max(1000),
+  category: z.string().trim().max(80).default("未分类"),
+  status: z.enum(["active", "paused", "completed"]),
+  total: z.number().int().nonnegative(),
+  imported: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  createdAt: z.string().datetime({ offset: true }),
+  updatedAt: z.string().datetime({ offset: true }),
 });
 
 export const historyEventSchema = z.object({
@@ -131,6 +149,7 @@ export type Settings = z.infer<typeof settingsDocumentSchema>;
 export type Achievement = z.infer<typeof achievementSchema>;
 export type Photo = z.infer<typeof photoSchema>;
 export type PhotoReflection = z.infer<typeof photoReflectionSchema>;
+export type PhotoImportJob = z.infer<typeof photoImportJobSchema>;
 
 export type AppState = {
   tasks: Task[];
@@ -140,6 +159,7 @@ export type AppState = {
   achievements: Achievement[];
   photos: Photo[];
   photoReflections: PhotoReflection[];
+  photoImportJobs: PhotoImportJob[];
   version: string;
   validationErrors: string[];
 };

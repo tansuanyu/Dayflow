@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld("dayflowDesktop", Object.freeze({
   recoveryAction: (action) => ipcRenderer.invoke("dayflow:recovery-action", action),
   diagnostics: () => invoke("dayflow:diagnostics"),
   openDirectory: (kind) => invoke("dayflow:open-directory", kind),
+  selectPhotoDirectory: () => invoke("dayflow:select-photo-directory"),
   exportDiagnostics: () => invoke("dayflow:export-diagnostics"),
   completeFirstRun: () => invoke("dayflow:complete-first-run"),
 }));

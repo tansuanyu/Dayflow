@@ -147,6 +147,9 @@ test("SQLite 图片档案创建默认拍摄感想并可追加时间线", async (
       height: 4000,
       capturedAt: "2025-04-03T09:30:00.000Z",
       location: "香港 · 西贡",
+      latitude: 22.3833,
+      longitude: 114.273,
+      metadataSource: "exif",
       captureThought: "",
     }, state.version);
     state = fixture.store.getState();
@@ -158,8 +161,34 @@ test("SQLite 图片档案创建默认拍摄感想并可追加时间线", async (
     state = fixture.store.getState();
     assert.equal(state.photoReflections.filter((item) => item.photoId === photo.id).length, 2);
     await fixture.store.updatePhoto(photo.id, { name: "西贡的海", category: "旧日旅行" }, state.version);
-    assert.equal(fixture.store.getState().photos.find((item) => item.id === photo.id)?.name, "西贡的海");
+    state = fixture.store.getState();
+    assert.equal(state.photos.find((item) => item.id === photo.id)?.name, "西贡的海");
+    assert.equal(state.photos.find((item) => item.id === photo.id)?.latitude, 22.3833);
+    await fixture.store.updateCaptureThought(photo.id, "按下快门时只想记住海风。", state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photoReflections.find((item) => item.photoId === photo.id && item.kind === "capture")?.content, "按下快门时只想记住海风。");
+
+    const job = await fixture.store.createPhotoImportJob("C:\\photos", "旅行", [{ path: "C:\\photos\\1.jpg", name: "1.jpg" }, { path: "C:\\photos\\2.jpg", name: "2.jpg" }], state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photoImportJobs.find((item) => item.id === job.id)?.pending, 2);
+    await fixture.store.setPhotoImportJobStatus(job.id, "paused", state.version);
+    state = fixture.store.getState();
+    assert.equal(fixture.store.getNextPhotoImportItem(job.id).item, null);
+    await fixture.store.setPhotoImportJobStatus(job.id, "active", state.version);
+    state = fixture.store.getState();
+    const next = fixture.store.getNextPhotoImportItem(job.id).item!;
+    await fixture.store.completePhotoImportItem(next.id, "skipped", "重复", state.version);
+    assert.equal(fixture.store.getState().photoImportJobs.find((item) => item.id === job.id)?.skipped, 1);
+
     await assert.rejects(() => fixture.store.createPhoto({ ...photo, assetPath: "uploads/photos/photo-22222222-2222-2222-2222-222222222222.jpg", name: "重复" }, fixture.store.getState().version), ConflictError);
+    state = fixture.store.getState();
+    const achievement = await fixture.store.createAchievement({ name: "引用照片", condition: "测试保护", experience: 50, imagePath: photo.assetPath }, state.version);
+    state = fixture.store.getState();
+    await assert.rejects(() => fixture.store.deletePhoto(photo.id, state.version), ConflictError);
+    await fixture.store.deleteAchievement(achievement.id, state.version);
+    state = fixture.store.getState();
+    await fixture.store.deletePhoto(photo.id, state.version);
+    assert.equal(fixture.store.getState().photos.some((item) => item.id === photo.id), false);
   } finally {
     await dispose(fixture);
   }

@@ -24,9 +24,11 @@ const sqliteDatabaseFilename = defaultSqliteDatabaseFilename;
 export type StorageMode = "yaml" | "sqlite";
 
 type ImageProcessor = {
-  validate: (content: Buffer) => Promise<void | { width: number; height: number }> | void | { width: number; height: number };
+  validate: (content: Buffer) => Promise<void | ImageMetadata> | void | ImageMetadata;
   thumbnail: (content: Buffer, kind: "icon" | "cover") => Promise<Buffer> | Buffer;
 };
+
+type ImageMetadata = { width: number; height: number; capturedAt?: string | null; latitude?: number | null; longitude?: number | null };
 
 async function assertNoLinkedEntries(root: string, directory = root) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -222,7 +224,7 @@ async function decodeImageDataUrl(dataUrl: unknown, missingMessage: string, inva
   try {
     if (!imageSignatureMatches(content, type.extension)) throw new Error("format mismatch");
     const dimensions = await imageProcessor?.validate(content);
-    return { type, content, width: dimensions?.width || 1, height: dimensions?.height || 1 };
+    return { type, content, width: dimensions?.width || 1, height: dimensions?.height || 1, capturedAt: dimensions?.capturedAt || null, latitude: dimensions?.latitude ?? null, longitude: dimensions?.longitude ?? null };
   } catch {
     throw new ValidationError("图片内容损坏或实际格式与声明不一致");
   }
@@ -310,17 +312,102 @@ export async function createDesktopDataService(options: {
 
   async function importPhoto(dataUrl: unknown, input: Extract<DayflowDataCommand, { type: "photo.import" }>["input"], expectedVersion: string | undefined) {
     if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
-    const { type, content, width, height } = await decodeImageDataUrl(dataUrl, "缺少照片内容", "照片仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
+    const { type, content, width, height, capturedAt, latitude, longitude } = await decodeImageDataUrl(dataUrl, "缺少照片内容", "照片仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
     const sha256 = createHash("sha256").update(content).digest("hex");
     if (store.getState().photos.some((photo) => photo.sha256 === sha256)) throw new ConflictError("这张图片已经在图片档案中");
     const filename = `photo-${randomUUID()}.${type.extension}`;
     const objectKey = `uploads/photos/${filename}`;
     await mediaStore.put(objectKey, content);
     try {
-      return await store.createPhoto({ ...input, assetPath: objectKey, sha256, mimeType: type.contentType, byteSize: content.length, width, height }, expectedVersion);
+      const finalLatitude = input.latitude ?? latitude;
+      const finalLongitude = input.longitude ?? longitude;
+      return await store.createPhoto({
+        ...input,
+        capturedAt: input.capturedAt || capturedAt,
+        location: input.location || formatGpsLocation(finalLatitude, finalLongitude),
+        latitude: finalLatitude,
+        longitude: finalLongitude,
+        metadataSource: capturedAt || latitude !== null || longitude !== null ? "exif" : "none",
+        assetPath: objectKey, sha256, mimeType: type.contentType, byteSize: content.length, width, height,
+      }, expectedVersion);
     } catch (error) {
       await mediaStore.remove(objectKey);
       throw error;
+    }
+  }
+
+  function formatGpsLocation(latitude: number | null | undefined, longitude: number | null | undefined) {
+    return latitude === null || latitude === undefined || longitude === null || longitude === undefined ? "" : `GPS ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
+  }
+
+  async function inspectPhotoBuffer(content: Buffer, extension: string) {
+    const normalized = extension.toLowerCase() === "jpeg" ? "jpg" : extension.toLowerCase();
+    const type = Object.values(imageTypes).find((value) => value.extension === normalized);
+    if (!type || content.length > maximumImageBytes || !content.length || !imageSignatureMatches(content, normalized)) throw new ValidationError("图片内容损坏或格式不受支持");
+    try {
+      const metadata = await options.imageProcessor?.validate(content);
+      return { type, width: metadata?.width || 1, height: metadata?.height || 1, capturedAt: metadata?.capturedAt || null, latitude: metadata?.latitude ?? null, longitude: metadata?.longitude ?? null };
+    } catch {
+      throw new ValidationError("图片内容损坏或格式不受支持");
+    }
+  }
+
+  async function scanPhotoDirectory(directory: string) {
+    if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+    const rootPath = path.resolve(directory);
+    if (!path.isAbsolute(directory) || !(await stat(rootPath).catch(() => null))?.isDirectory()) throw new ValidationError("请选择有效的图片目录");
+    const files: Array<{ path: string; name: string }> = [];
+    async function visit(current: string) {
+      for (const entry of await readdir(current, { withFileTypes: true })) {
+        if (files.length >= 10_000) throw new ValidationError("单次最多扫描 10000 张图片，请拆分目录后导入");
+        if (entry.isSymbolicLink()) continue;
+        const target = path.join(current, entry.name);
+        if (entry.isDirectory()) await visit(target);
+        else if (entry.isFile() && /\.(png|jpe?g|webp|gif)$/i.test(entry.name)) files.push({ path: target, name: entry.name });
+      }
+    }
+    await visit(rootPath);
+    return { rootPath, files };
+  }
+
+  async function processNextPhotoImport(jobId: string, expectedVersion: string | undefined) {
+    if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+    const { job, item } = store.getNextPhotoImportItem(jobId);
+    if (!item) return { status: job.status, processed: false };
+    let objectKey: string | null = null;
+    let photoCreated = false;
+    try {
+      const fileStats = await stat(item.sourcePath);
+      if (!fileStats.isFile() || fileStats.size > maximumImageBytes) throw new ValidationError("文件不存在或超过 64 MB");
+      const content = await readFile(item.sourcePath);
+      const metadata = await inspectPhotoBuffer(content, path.extname(item.sourceName).slice(1));
+      const sha256 = createHash("sha256").update(content).digest("hex");
+      if (store.getState().photos.some((photo) => photo.sha256 === sha256)) {
+        return await store.completePhotoImportItem(item.id, "skipped", "图片内容已存在", expectedVersion);
+      }
+      objectKey = `uploads/photos/photo-${randomUUID()}.${metadata.type.extension}`;
+      await mediaStore.put(objectKey, content);
+      await store.createPhoto({
+        name: path.parse(item.sourceName).name.slice(0, 120) || "未命名图片",
+        category: job.category,
+        assetPath: objectKey,
+        sha256,
+        mimeType: metadata.type.contentType,
+        byteSize: content.length,
+        width: metadata.width,
+        height: metadata.height,
+        capturedAt: metadata.capturedAt,
+        location: formatGpsLocation(metadata.latitude, metadata.longitude),
+        latitude: metadata.latitude,
+        longitude: metadata.longitude,
+        metadataSource: metadata.capturedAt || metadata.latitude !== null || metadata.longitude !== null ? "exif" : "none",
+      }, expectedVersion);
+      photoCreated = true;
+      return await store.completePhotoImportItem(item.id, "imported", null, store.getState().version);
+    } catch (error) {
+      if (objectKey && !photoCreated) await mediaStore.remove(objectKey).catch(() => undefined);
+      const message = error instanceof Error ? error.message : "导入失败";
+      return await store.completePhotoImportItem(item.id, "failed", message, store.getState().version);
     }
   }
 
@@ -424,6 +511,11 @@ export async function createDesktopDataService(options: {
       case "achievement.delete": result = await store.deleteAchievement(command.id, version); break;
       case "achievement.status": result = await store.setAchievementStatus(command.id, command.status, version); break;
       case "achievement.saveAsset": result = await saveAchievementAsset(command.dataUrl, command.kind); break;
+      case "photo.inspect": {
+        const inspected = await decodeImageDataUrl(command.dataUrl, "缺少照片内容", "照片仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
+        result = { width: inspected.width, height: inspected.height, capturedAt: inspected.capturedAt, latitude: inspected.latitude, longitude: inspected.longitude, location: formatGpsLocation(inspected.latitude, inspected.longitude) };
+        break;
+      }
       case "photo.import": result = await importPhoto(command.dataUrl, command.input, version); break;
       case "photo.update": {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
@@ -433,6 +525,36 @@ export async function createDesktopDataService(options: {
       case "photo.addReflection": {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
         result = await store.addPhotoReflection(command.photoId, command.content, command.reflectedAt, version);
+        break;
+      }
+      case "photo.updateCaptureThought": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.updateCaptureThought(command.photoId, command.content, version);
+        break;
+      }
+      case "photo.delete": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        const photo = await store.deletePhoto(command.id, version);
+        await mediaStore.remove(photo.assetPath);
+        await rm(path.join(dataDir, "cache", "photo-thumbnails", `${path.parse(photo.assetPath).name}-crop-v1.jpg`), { force: true });
+        result = photo;
+        break;
+      }
+      case "photo.batchScan": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        const scanned = await scanPhotoDirectory(command.directory);
+        result = await store.createPhotoImportJob(scanned.rootPath, command.category, scanned.files, version);
+        break;
+      }
+      case "photo.batchProcessNext": result = await processNextPhotoImport(command.jobId, version); break;
+      case "photo.batchPause": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.setPhotoImportJobStatus(command.jobId, "paused", version);
+        break;
+      }
+      case "photo.batchResume": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.setPhotoImportJobStatus(command.jobId, "active", version);
         break;
       }
       case "settings.themeColor": result = await store.setThemeColor(command.color, version); break;

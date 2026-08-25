@@ -2,36 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- achievement images are local user uploads served by Electron's private asset protocol */
 
 import { CSSProperties, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  addDays,
-  Achievement,
-  AchievementSort,
-  achievementLevelForExperience,
-  achievementRarityForExperience,
-  AppState,
-  completedTasksForDate,
-  compareAchievements,
-  completionNoteFor,
-  daysBetween,
-  defaultMissedPolicyFor,
-  missedPolicyFor,
-  NO_PROJECT_FILTER,
-  occurrenceOutcome,
-  occursOn,
-  Project,
-  Photo,
-  PhotoReflection,
-  projectProgressFor,
-  Recurrence,
-  RecurrenceBacklog,
-  recurrenceBacklogItemsFor,
-  recurrenceProgressFor,
-  Task,
-  taskAppearsOn,
-  taskIsOverdue,
-  taskMatchesProjectFilter,
-  todayInTimezone,
-} from "@/shared/model";
+import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
 import { resolveDayflowDataTransport } from "./data-transport";
@@ -39,9 +10,13 @@ import { resolveDayflowDataTransport } from "./data-transport";
 type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
 type TaskDraft = Pick<Task, "title" | "description" | "projectId" | "tags" | "priority" | "scheduledDate" | "dueDate" | "recurrence">;
 type AchievementDraft = Pick<Achievement, "name" | "condition" | "description" | "experience" | "icon" | "imagePath" | "status" | "achievedAt"> & { iconUpload?: string | null; imageUpload?: string | null };
-type PhotoDraft = Pick<Photo, "name" | "category" | "capturedAt" | "location"> & { dataUrl: string; captureThought: string };
+type PhotoDraft = Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude"> & { dataUrl: string; captureThought: string };
 type CoverBackgroundMode = AppState["settings"]["coverBackgroundMode"];
-declare global { interface Window { dayflowDesktop?: DayflowDesktopBridge } }
+declare global {
+  interface Window {
+    dayflowDesktop?: DayflowDesktopBridge;
+  }
+}
 
 const nav: { id: View; label: string; icon: string }[] = [
   { id: "today", label: "今日", icon: "⌁" },
@@ -57,9 +32,31 @@ const themeColorPresets = ["#167d72", "#2563eb", "#7c3aed", "#d97706", "#dc5a54"
 const priorityLabel = { low: "低", medium: "中", high: "高", urgent: "紧急" };
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const achievementPresetIcons = ["🏆", "⭐", "🔥", "🎯", "💪", "📚", "🌍", "💡", "❤️", "🎨", "🚀", "🌱"];
-const emptyState: AppState = { tasks: [], projects: [], history: [], achievements: [], photos: [], photoReflections: [], settings: { schemaVersion: 1, timezone: "Asia/Shanghai", weekStartsOn: "monday", backupLimit: 20, themeColor: "#167d72", closeBehavior: "ask", coverBackgroundPath: null, coverBackgroundMode: "image" }, version: "", validationErrors: [] };
+const emptyState: AppState = {
+  tasks: [],
+  projects: [],
+  history: [],
+  achievements: [],
+  photos: [],
+  photoReflections: [],
+  photoImportJobs: [],
+  settings: {
+    schemaVersion: 1,
+    timezone: "Asia/Shanghai",
+    weekStartsOn: "monday",
+    backupLimit: 20,
+    themeColor: "#167d72",
+    closeBehavior: "ask",
+    coverBackgroundPath: null,
+    coverBackgroundMode: "image",
+  },
+  version: "",
+  validationErrors: [],
+};
 
-function cn(...values: (string | false | null | undefined)[]) { return values.filter(Boolean).join(" "); }
+function cn(...values: (string | false | null | undefined)[]) {
+  return values.filter(Boolean).join(" ");
+}
 function themeVariables(color: string) {
   return {
     "--primary": color,
@@ -72,11 +69,22 @@ function themeVariables(color: string) {
   };
 }
 function dateLabel(date: string) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "short",
+    day: "numeric",
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
 }
 function achievementTimeLabel(value: string | null): string {
   if (!value) return "尚未达成";
-  return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
 }
 function toLocalDateTimeInput(value: string | null): string {
   if (!value) return "";
@@ -84,7 +92,16 @@ function toLocalDateTimeInput(value: string | null): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 function defaultDraft(today: string, scheduled = false): TaskDraft {
-  return { title: "", description: "", projectId: null, tags: [], priority: "medium", scheduledDate: scheduled ? today : null, dueDate: null, recurrence: null };
+  return {
+    title: "",
+    description: "",
+    projectId: null,
+    tags: [],
+    priority: "medium",
+    scheduledDate: scheduled ? today : null,
+    dueDate: null,
+    recurrence: null,
+  };
 }
 
 function achievementAssetUrl(assetPath: string, thumbnail = false): string {
@@ -103,7 +120,7 @@ function coverAssetUrl(assetPath: string): string {
 function viewFromHash(): View {
   if (typeof window === "undefined") return "today";
   const value = window.location.hash.slice(1);
-  return nav.some((item) => item.id === value) ? value as View : "today";
+  return nav.some((item) => item.id === value) ? (value as View) : "today";
 }
 
 export default function Home() {
@@ -112,8 +129,14 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [connectionError, setConnectionError] = useState("");
   const [toast, setToast] = useState("");
-  const [editor, setEditor] = useState<{ task?: Task; presetToday?: boolean } | null>(null);
-  const [completion, setCompletion] = useState<{ task: Task; date: string } | null>(null);
+  const [editor, setEditor] = useState<{
+    task?: Task;
+    presetToday?: boolean;
+  } | null>(null);
+  const [completion, setCompletion] = useState<{
+    task: Task;
+    date: string;
+  } | null>(null);
   const [projectEditor, setProjectEditor] = useState<Project | "new" | null>(null);
   const [achievementEditor, setAchievementEditor] = useState<Achievement | "new" | null>(null);
   const [achievementViewer, setAchievementViewer] = useState<Achievement | null>(null);
@@ -126,12 +149,16 @@ export default function Home() {
   const [isMaximized, setIsMaximized] = useState(false);
   const [desktopWindow, setDesktopWindow] = useState(false);
   const [showFirstRun, setShowFirstRun] = useState(false);
-  const [lockStatus, setLockStatus] = useState<DayflowLockStatus>({ enabled: false, locked: false });
+  const [lockStatus, setLockStatus] = useState<DayflowLockStatus>({
+    enabled: false,
+    locked: false,
+  });
   const [unlockVisible, setUnlockVisible] = useState(false);
   const [themePickerVisible, setThemePickerVisible] = useState(false);
   const [closeDialogVisible, setCloseDialogVisible] = useState(false);
   const latestLoad = useRef(0);
   const toastTimer = useRef<number | null>(null);
+  const batchProcessing = useRef(false);
 
   const navigate = (next: View) => {
     setView(next);
@@ -175,12 +202,20 @@ export default function Home() {
       applyState(nextState);
       setLoading(false);
     });
-    return () => { clearTimeout(initialLoad); clearTimeout(restoreView); window.removeEventListener("hashchange", syncView); unsubscribe?.(); };
+    return () => {
+      clearTimeout(initialLoad);
+      clearTimeout(restoreView);
+      window.removeEventListener("hashchange", syncView);
+      unsubscribe?.();
+    };
   }, [applyState, load]);
 
-  useEffect(() => () => {
-    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle("dayflow-cover-open", coverVisible);
@@ -194,7 +229,9 @@ export default function Home() {
   useEffect(() => {
     const variables = themeVariables(state.settings.themeColor);
     for (const [name, value] of Object.entries(variables)) document.documentElement.style.setProperty(name, value);
-    return () => { for (const name of Object.keys(variables)) document.documentElement.style.removeProperty(name); };
+    return () => {
+      for (const name of Object.keys(variables)) document.documentElement.style.removeProperty(name);
+    };
   }, [state.settings.themeColor]);
 
   useEffect(() => {
@@ -202,22 +239,26 @@ export default function Home() {
     if (!bridge) return;
     const unsubscribeWindowState = bridge.onWindowState((windowState) => setIsMaximized(windowState.maximized));
     const unsubscribeClose = bridge.onCloseRequested(() => setCloseDialogVisible(true));
-    void bridge.environment().then((environment) => {
-      setDesktopWindow(true);
-      if (!environment) return;
-      setIsMaximized(environment.maximized);
-      setShowFirstRun(environment.firstRun);
-      setLockStatus(environment.lock);
-    }).catch(() => setDesktopWindow(true));
-    return () => { unsubscribeWindowState(); unsubscribeClose(); };
+    void bridge
+      .environment()
+      .then((environment) => {
+        setDesktopWindow(true);
+        if (!environment) return;
+        setIsMaximized(environment.maximized);
+        setShowFirstRun(environment.firstRun);
+        setLockStatus(environment.lock);
+      })
+      .catch(() => setDesktopWindow(true));
+    return () => {
+      unsubscribeWindowState();
+      unsubscribeClose();
+    };
   }, []);
 
   const executeData = async (command: DayflowDataCommand) => {
     const transport = resolveDayflowDataTransport();
     if (!transport) throw new Error("请通过 Dayflow 独立窗口启动应用");
-    const versioned = command.type === "validate" || command.type === "achievement.saveAsset"
-      ? command
-      : { ...command, version: state.version } as DayflowDataCommand;
+    const versioned = command.type === "validate" || command.type === "achievement.saveAsset" ? command : ({ ...command, version: state.version } as DayflowDataCommand);
     try {
       const response = await transport.execute(versioned);
       applyState(response.state);
@@ -228,38 +269,111 @@ export default function Home() {
     }
   };
 
-  const showToast = (message: string, duration: number) => {
+  function showToast(message: string, duration: number) {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
     setToast(message);
-    toastTimer.current = window.setTimeout(() => { setToast(""); toastTimer.current = null; }, duration);
-  };
+    toastTimer.current = window.setTimeout(() => {
+      setToast("");
+      toastTimer.current = null;
+    }, duration);
+  }
+
+  useEffect(() => {
+    const job = state.photoImportJobs.find((item) => item.status === "active" && item.pending > 0);
+    if (!job || batchProcessing.current) return;
+    batchProcessing.current = true;
+    const timer = window.setTimeout(() => {
+      void executeData({ type: "photo.batchProcessNext", jobId: job.id })
+        .catch((error) => {
+          showToast(error instanceof Error ? error.message : "批量导入中断", 3600);
+        })
+        .finally(() => {
+          batchProcessing.current = false;
+          void load();
+        });
+    }, 80);
+    return () => window.clearTimeout(timer);
+    // executeData intentionally follows the latest state.version; state changes schedule the next item.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.photoImportJobs, state.version]);
+
   const act = async (fn: () => Promise<unknown>, success: string) => {
-    try { await fn(); showToast(success, 2600); return true; }
-    catch (error) { showToast(error instanceof Error ? error.message : "操作失败", 3600); return false; }
+    try {
+      await fn();
+      showToast(success, 2600);
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "操作失败", 3600);
+      return false;
+    }
   };
 
-  const performTaskAction = (task: Task, action: "complete" | "skip" | "reopen", date: string, completionNote?: string) => act(
-    () => executeData({ type: "task.action", id: task.id, action, occurrenceDate: task.recurrence ? date : undefined, completionNote }),
-    action === "complete" ? "任务已完成" : action === "skip" ? "本次已跳过" : "任务已恢复",
-  );
+  const performTaskAction = (task: Task, action: "complete" | "skip" | "reopen", date: string, completionNote?: string) =>
+    act(
+      () =>
+        executeData({
+          type: "task.action",
+          id: task.id,
+          action,
+          occurrenceDate: task.recurrence ? date : undefined,
+          completionNote,
+        }),
+      action === "complete" ? "任务已完成" : action === "skip" ? "本次已跳过" : "任务已恢复",
+    );
   const taskAction = (task: Task, action: "complete" | "skip" | "reopen", date = today) => {
-    if (action === "complete") { setCompletion({ task, date }); return; }
+    if (action === "complete") {
+      setCompletion({ task, date });
+      return;
+    }
     void performTaskAction(task, action, date);
   };
 
-  const uploadAchievementAsset = async (dataUrl: string, kind: "icon" | "image") => executeData({ type: "achievement.saveAsset", dataUrl, kind }) as Promise<{ path: string }>;
+  const uploadAchievementAsset = async (dataUrl: string, kind: "icon" | "image") =>
+    executeData({ type: "achievement.saveAsset", dataUrl, kind }) as Promise<{
+      path: string;
+    }>;
   const saveAchievement = async (value: AchievementDraft) => {
     let icon = value.icon;
     let imagePath = value.imagePath;
-    if (value.iconUpload) icon = { type: "upload", value: (await uploadAchievementAsset(value.iconUpload, "icon")).path };
+    if (value.iconUpload)
+      icon = {
+        type: "upload",
+        value: (await uploadAchievementAsset(value.iconUpload, "icon")).path,
+      };
     if (value.imageUpload) imagePath = (await uploadAchievementAsset(value.imageUpload, "image")).path;
-    const payload = { name: value.name, condition: value.condition, description: value.description, experience: value.experience, icon, imagePath, status: value.status, achievedAt: value.achievedAt };
+    const payload = {
+      name: value.name,
+      condition: value.condition,
+      description: value.description,
+      experience: value.experience,
+      icon,
+      imagePath,
+      status: value.status,
+      achievedAt: value.achievedAt,
+    };
     if (achievementEditor === "new") await executeData({ type: "achievement.create", input: payload });
-    else await executeData({ type: "achievement.update", id: achievementEditor!.id, input: payload });
+    else
+      await executeData({
+        type: "achievement.update",
+        id: achievementEditor!.id,
+        input: payload,
+      });
     setAchievementEditor(null);
   };
   const savePhoto = async (value: PhotoDraft) => {
-    await executeData({ type: "photo.import", dataUrl: value.dataUrl, input: { name: value.name, category: value.category, capturedAt: value.capturedAt, location: value.location, captureThought: value.captureThought } });
+    await executeData({
+      type: "photo.import",
+      dataUrl: value.dataUrl,
+      input: {
+        name: value.name,
+        category: value.category,
+        capturedAt: value.capturedAt,
+        location: value.location,
+        latitude: value.latitude,
+        longitude: value.longitude,
+        captureThought: value.captureThought,
+      },
+    });
     setPhotoEditor(false);
   };
 
@@ -267,71 +381,446 @@ export default function Home() {
   const finishCloseCover = () => {
     if (coverClosing) return;
     setCoverClosing(true);
-    window.setTimeout(() => { setCoverVisible(false); setCoverClosing(false); }, 540);
+    window.setTimeout(() => {
+      setCoverVisible(false);
+      setCoverClosing(false);
+    }, 540);
   };
   const closeCover = () => {
-    if (lockStatus.locked) { setUnlockVisible(true); return; }
+    if (lockStatus.locked) {
+      setUnlockVisible(true);
+      return;
+    }
     finishCloseCover();
   };
-  const openCover = () => { setCoverClosing(false); setCoverVisible(true); };
-  const toggleDesktopMaximize = () => { void window.dayflowDesktop?.toggleMaximize().catch(() => undefined); };
-  const setCoverBackground = (dataUrl: string | null | undefined, mode: CoverBackgroundMode) => act(
-    () => executeData({ type: "settings.coverBackground", ...(dataUrl !== undefined ? { dataUrl } : {}), mode }),
-    mode === "wallpaper_engine" ? "已切换到壁纸源文件直读" : dataUrl ? "封面背景已更新" : "已恢复默认背景",
-  );
-  const setThemeColor = (color: string) => act(
-    () => executeData({ type: "settings.themeColor", color }),
-    "Dayflow 主题颜色已更新",
-  );
+  const openCover = () => {
+    setCoverClosing(false);
+    setCoverVisible(true);
+  };
+  const toggleDesktopMaximize = () => {
+    void window.dayflowDesktop?.toggleMaximize().catch(() => undefined);
+  };
+  const setCoverBackground = (dataUrl: string | null | undefined, mode: CoverBackgroundMode) =>
+    act(
+      () =>
+        executeData({
+          type: "settings.coverBackground",
+          ...(dataUrl !== undefined ? { dataUrl } : {}),
+          mode,
+        }),
+      mode === "wallpaper_engine" ? "已切换到壁纸源文件直读" : dataUrl ? "封面背景已更新" : "已恢复默认背景",
+    );
+  const setThemeColor = (color: string) => act(() => executeData({ type: "settings.themeColor", color }), "Dayflow 主题颜色已更新");
   const themeStyle = themeVariables(state.settings.themeColor) as CSSProperties;
   return (
     <div className={cn("app-shell", desktopWindow && "desktop-window")} style={themeStyle}>
       {desktopWindow && <DesktopTitlebarDrag />}
       {desktopWindow && <DesktopWindowControls maximized={isMaximized} onMaximize={toggleDesktopMaximize} />}
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">D</span><div><strong>Dayflow</strong><small>本地日程</small></div></div>
+        <div className="brand">
+          <span className="brand-mark">D</span>
+          <div>
+            <strong>Dayflow</strong>
+            <small>本地日程</small>
+          </div>
+        </div>
         <nav aria-label="主导航">
-          {nav.map((item) => <button key={item.id} className={cn("nav-item", view === item.id && "active")} onClick={() => { if (item.id === "tasks") setTaskProjectFilter(""); navigate(item.id); }}><span>{item.icon}</span>{item.label}</button>)}
+          {nav.map((item) => (
+            <button
+              key={item.id}
+              className={cn("nav-item", view === item.id && "active")}
+              onClick={() => {
+                if (item.id === "tasks") setTaskProjectFilter("");
+                navigate(item.id);
+              }}
+            >
+              <span>{item.icon}</span>
+              {item.label}
+            </button>
+          ))}
         </nav>
-        <button className="cover-entry" onClick={openCover}><span>▱</span><div><strong>今日封面</strong><small>遗留与当日日程</small></div></button>
-        <div className="sidebar-foot"><span className={cn("status-dot", !connectionError && "online")} />{connectionError ? "等待数据服务" : "本地文件已连接"}</div>
+        <button className="cover-entry" onClick={openCover}>
+          <span>▱</span>
+          <div>
+            <strong>今日封面</strong>
+            <small>遗留与当日日程</small>
+          </div>
+        </button>
+        <div className="sidebar-foot">
+          <span className={cn("status-dot", !connectionError && "online")} />
+          {connectionError ? "等待数据服务" : "本地文件已连接"}
+        </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
-          <div><p className="eyebrow">{view === "today" ? dateLabel(today) : "DAYFLOW WORKSPACE"}</p><h1>{view === "today" ? greeting() : activeTitle}</h1></div>
-          <div className="top-actions"><button className="icon-button theme-trigger" aria-label="调整 Dayflow 主题颜色" title="调整主题颜色" onClick={() => setThemePickerVisible(true)}><span className="theme-trigger-icon" aria-hidden="true" /></button><button className="icon-button" aria-label="刷新" onClick={() => void load()}>↻</button><button className="primary" onClick={() => view === "achievements" ? setAchievementEditor("new") : view === "photos" ? setPhotoEditor(true) : setEditor({ presetToday: view === "today" })}><span>＋</span> {view === "achievements" ? "新建成就" : view === "photos" ? "导入图片" : "新建任务"}</button></div>
+          <div>
+            <p className="eyebrow">{view === "today" ? dateLabel(today) : "DAYFLOW WORKSPACE"}</p>
+            <h1>{view === "today" ? greeting() : activeTitle}</h1>
+          </div>
+          <div className="top-actions">
+            <button className="icon-button theme-trigger" aria-label="调整 Dayflow 主题颜色" title="调整主题颜色" onClick={() => setThemePickerVisible(true)}>
+              <span className="theme-trigger-icon" aria-hidden="true" />
+            </button>
+            <button className="icon-button" aria-label="刷新" onClick={() => void load()}>
+              ↻
+            </button>
+            <button className="primary" onClick={() => (view === "achievements" ? setAchievementEditor("new") : view === "photos" ? setPhotoEditor(true) : setEditor({ presetToday: view === "today" }))}>
+              <span>＋</span> {view === "achievements" ? "新建成就" : view === "photos" ? "导入图片" : "新建任务"}
+            </button>
+          </div>
         </header>
 
-        {connectionError && <div className="notice error"><span>!</span><div><strong>数据连接异常</strong><p>{connectionError}</p></div><button onClick={() => void load()}>重试</button></div>}
-        {state.validationErrors.length > 0 && <div className="notice warning"><span>!</span><div><strong>外部文件修改未通过校验</strong>{state.validationErrors.map((error) => <p key={error}>{error}</p>)}</div></div>}
+        {connectionError && (
+          <div className="notice error">
+            <span>!</span>
+            <div>
+              <strong>数据连接异常</strong>
+              <p>{connectionError}</p>
+            </div>
+            <button onClick={() => void load()}>重试</button>
+          </div>
+        )}
+        {state.validationErrors.length > 0 && (
+          <div className="notice warning">
+            <span>!</span>
+            <div>
+              <strong>外部文件修改未通过校验</strong>
+              {state.validationErrors.map((error) => (
+                <p key={error}>{error}</p>
+              ))}
+            </div>
+          </div>
+        )}
 
-        {loading ? <Loading /> : <>
-          {view === "today" && <TodayView state={state} today={today} onEdit={(task) => setEditor({ task })} onAction={taskAction} onQuickAdd={(title) => act(() => executeData({ type: "task.create", input: { title, scheduledDate: today } }), "已加入今天")} />}
-          {view === "tasks" && <TasksView key={taskProjectFilter || "all"} state={state} today={today} initialProject={taskProjectFilter} selected={selected} setSelected={setSelected} onEdit={(task) => setEditor({ task })} onAction={taskAction} onBatch={(action) => act(() => executeData({ type: "task.batch", ids: [...selected], action, occurrenceDate: today }).then(() => setSelected(new Set())), action === "complete" ? "已批量完成" : "已批量归档")} />}
-          {view === "calendar" && <CalendarView state={state} today={today} onEdit={(task) => setEditor({ task })} onAction={taskAction} />}
-          {view === "cycles" && <CyclesView state={state} today={today} onEdit={(task) => setEditor({ task })} />}
-          {view === "photos" && <PhotosView photos={state.photos} reflections={state.photoReflections} onOpen={setPhotoViewer} onImport={() => setPhotoEditor(true)} />}
-          {view === "achievements" && <AchievementsView state={state} onCreate={() => setAchievementEditor("new")} onView={setAchievementViewer} onEdit={setAchievementEditor} onToggle={(achievement) => act(() => executeData({ type: "achievement.status", id: achievement.id, status: achievement.status === "achieved" ? "locked" : "achieved" }), achievement.status === "achieved" ? "已撤销成就" : `成就达成，获得 ${achievement.experience} XP`)} />}
-          {view === "projects" && <ProjectsView state={state} today={today} onEdit={setProjectEditor} onOpenTasks={(projectId) => { setTaskProjectFilter(projectId); navigate("tasks"); }} />}
-          {view === "settings" && <SettingsView state={state} onOpenTheme={() => setThemePickerVisible(true)} onCloseBehavior={(behavior) => act(() => executeData({ type: "settings.closeBehavior", behavior }), "窗口关闭方式已更新")} onLockStatusChange={setLockStatus} onValidate={() => void act(() => executeData({ type: "validate" }), "所有 YAML 文件均有效")} onBackup={() => executeData({ type: "maintenance.createBackup" }) as Promise<{ directory: string }>} onRestore={(name) => executeData({ type: "maintenance.restoreBackup", name }) as Promise<{ safetyBackup: { name: string }; version: string }>} />}
-        </>}
+        {loading ? (
+          <Loading />
+        ) : (
+          <>
+            {view === "today" && (
+              <TodayView
+                state={state}
+                today={today}
+                onEdit={(task) => setEditor({ task })}
+                onAction={taskAction}
+                onQuickAdd={(title) =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "task.create",
+                        input: { title, scheduledDate: today },
+                      }),
+                    "已加入今天",
+                  )
+                }
+              />
+            )}
+            {view === "tasks" && (
+              <TasksView
+                key={taskProjectFilter || "all"}
+                state={state}
+                today={today}
+                initialProject={taskProjectFilter}
+                selected={selected}
+                setSelected={setSelected}
+                onEdit={(task) => setEditor({ task })}
+                onAction={taskAction}
+                onBatch={(action) =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "task.batch",
+                        ids: [...selected],
+                        action,
+                        occurrenceDate: today,
+                      }).then(() => setSelected(new Set())),
+                    action === "complete" ? "已批量完成" : "已批量归档",
+                  )
+                }
+              />
+            )}
+            {view === "calendar" && <CalendarView state={state} today={today} onEdit={(task) => setEditor({ task })} onAction={taskAction} />}
+            {view === "cycles" && <CyclesView state={state} today={today} onEdit={(task) => setEditor({ task })} />}
+            {view === "photos" && (
+              <PhotosView
+                photos={state.photos}
+                reflections={state.photoReflections}
+                jobs={state.photoImportJobs}
+                onOpen={setPhotoViewer}
+                onImport={() => setPhotoEditor(true)}
+                onBatchStart={async (directory, category) =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "photo.batchScan",
+                        directory,
+                        category,
+                      }),
+                    "目录扫描完成，开始导入",
+                  )
+                }
+                onBatchStatus={(job, action) =>
+                  act(
+                    () =>
+                      executeData({
+                        type: action === "pause" ? "photo.batchPause" : "photo.batchResume",
+                        jobId: job.id,
+                      }),
+                    action === "pause" ? "导入已暂停" : "导入已继续",
+                  )
+                }
+              />
+            )}
+            {view === "achievements" && (
+              <AchievementsView
+                state={state}
+                onCreate={() => setAchievementEditor("new")}
+                onView={setAchievementViewer}
+                onEdit={setAchievementEditor}
+                onToggle={(achievement) =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "achievement.status",
+                        id: achievement.id,
+                        status: achievement.status === "achieved" ? "locked" : "achieved",
+                      }),
+                    achievement.status === "achieved" ? "已撤销成就" : `成就达成，获得 ${achievement.experience} XP`,
+                  )
+                }
+              />
+            )}
+            {view === "projects" && (
+              <ProjectsView
+                state={state}
+                today={today}
+                onEdit={setProjectEditor}
+                onOpenTasks={(projectId) => {
+                  setTaskProjectFilter(projectId);
+                  navigate("tasks");
+                }}
+              />
+            )}
+            {view === "settings" && (
+              <SettingsView
+                state={state}
+                onOpenTheme={() => setThemePickerVisible(true)}
+                onCloseBehavior={(behavior) => act(() => executeData({ type: "settings.closeBehavior", behavior }), "窗口关闭方式已更新")}
+                onLockStatusChange={setLockStatus}
+                onValidate={() => void act(() => executeData({ type: "validate" }), "所有 YAML 文件均有效")}
+                onBackup={() =>
+                  executeData({ type: "maintenance.createBackup" }) as Promise<{
+                    directory: string;
+                  }>
+                }
+                onRestore={(name) =>
+                  executeData({
+                    type: "maintenance.restoreBackup",
+                    name,
+                  }) as Promise<{
+                    safetyBackup: { name: string };
+                    version: string;
+                  }>
+                }
+              />
+            )}
+          </>
+        )}
       </main>
 
-      <nav className="mobile-nav" aria-label="移动导航">{nav.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => navigate(item.id)}><span>{item.icon}</span><small>{item.label === "全部任务" ? "任务" : item.label === "周期统计" ? "周期" : item.label}</small></button>)}</nav>
+      <nav className="mobile-nav" aria-label="移动导航">
+        {nav.map((item) => (
+          <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => navigate(item.id)}>
+            <span>{item.icon}</span>
+            <small>{item.label === "全部任务" ? "任务" : item.label === "周期统计" ? "周期" : item.label}</small>
+          </button>
+        ))}
+      </nav>
       {coverVisible && !loading && <LaunchCover state={state} today={today} closing={coverClosing} desktopWindow={desktopWindow} onClose={closeCover} onBackground={setCoverBackground} />}
-      {unlockVisible && <AppUnlockDialog onClose={() => setUnlockVisible(false)} onUnlocked={(status) => { setLockStatus(status); setUnlockVisible(false); finishCloseCover(); }} />}
-      {themePickerVisible && <ThemeColorDialog color={state.settings.themeColor} onClose={() => setThemePickerVisible(false)} onSelect={async (color) => { const saved = await setThemeColor(color); if (saved) setThemePickerVisible(false); return saved; }} />}
+      {unlockVisible && (
+        <AppUnlockDialog
+          onClose={() => setUnlockVisible(false)}
+          onUnlocked={(status) => {
+            setLockStatus(status);
+            setUnlockVisible(false);
+            finishCloseCover();
+          }}
+        />
+      )}
+      {themePickerVisible && (
+        <ThemeColorDialog
+          color={state.settings.themeColor}
+          onClose={() => setThemePickerVisible(false)}
+          onSelect={async (color) => {
+            const saved = await setThemeColor(color);
+            if (saved) setThemePickerVisible(false);
+            return saved;
+          }}
+        />
+      )}
       {closeDialogVisible && <CloseBehaviorDialog onDismiss={() => setCloseDialogVisible(false)} />}
-      {editor && <TaskEditor state={state} today={today} task={editor.task} presetToday={editor.presetToday} onClose={() => setEditor(null)} onSave={(draft) => act(() => executeData(editor.task ? { type: "task.update", id: editor.task.id, input: draft } : { type: "task.create", input: draft }).then(() => setEditor(null)), editor.task ? "任务已更新" : "任务已创建")} onDelete={editor.task ? () => act(() => executeData({ type: "task.delete", id: editor.task!.id }).then(() => setEditor(null)), "任务已删除") : undefined} onArchive={editor.task ? () => act(() => executeData({ type: "task.update", id: editor.task!.id, input: { status: "archived" } }).then(() => setEditor(null)), "任务已归档") : undefined} />}
-      {projectEditor && <ProjectEditor project={projectEditor === "new" ? undefined : projectEditor} onClose={() => setProjectEditor(null)} onSave={(value) => act(() => executeData(projectEditor === "new" ? { type: "project.create", input: value } : { type: "project.update", id: projectEditor.id, input: value }).then(() => setProjectEditor(null)), projectEditor === "new" ? "项目已创建" : "项目已更新")} />}
+      {editor && (
+        <TaskEditor
+          state={state}
+          today={today}
+          task={editor.task}
+          presetToday={editor.presetToday}
+          onClose={() => setEditor(null)}
+          onSave={(draft) => act(() => executeData(editor.task ? { type: "task.update", id: editor.task.id, input: draft } : { type: "task.create", input: draft }).then(() => setEditor(null)), editor.task ? "任务已更新" : "任务已创建")}
+          onDelete={
+            editor.task
+              ? () =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "task.delete",
+                        id: editor.task!.id,
+                      }).then(() => setEditor(null)),
+                    "任务已删除",
+                  )
+              : undefined
+          }
+          onArchive={
+            editor.task
+              ? () =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "task.update",
+                        id: editor.task!.id,
+                        input: { status: "archived" },
+                      }).then(() => setEditor(null)),
+                    "任务已归档",
+                  )
+              : undefined
+          }
+        />
+      )}
+      {projectEditor && (
+        <ProjectEditor
+          project={projectEditor === "new" ? undefined : projectEditor}
+          onClose={() => setProjectEditor(null)}
+          onSave={(value) =>
+            act(
+              () =>
+                executeData(
+                  projectEditor === "new"
+                    ? { type: "project.create", input: value }
+                    : {
+                        type: "project.update",
+                        id: projectEditor.id,
+                        input: value,
+                      },
+                ).then(() => setProjectEditor(null)),
+              projectEditor === "new" ? "项目已创建" : "项目已更新",
+            )
+          }
+        />
+      )}
       {achievementViewer && <AchievementDetails achievement={achievementViewer} onClose={() => setAchievementViewer(null)} />}
-      {achievementEditor && <AchievementEditor achievement={achievementEditor === "new" ? undefined : achievementEditor} photos={state.photos} onClose={() => setAchievementEditor(null)} onSave={(value) => act(() => saveAchievement(value), achievementEditor === "new" ? "成就已创建" : "成就已更新")} onDelete={achievementEditor === "new" ? undefined : () => act(() => executeData({ type: "achievement.delete", id: achievementEditor.id }).then(() => setAchievementEditor(null)), "成就已删除")} />}
-      {photoEditor && <PhotoImportDialog categories={[...new Set(state.photos.map((photo) => photo.category))]} onClose={() => setPhotoEditor(false)} onSave={(value) => act(() => savePhoto(value), "图片已归档")} />}
-      {photoViewer && <PhotoDetails photo={state.photos.find((photo) => photo.id === photoViewer.id) || photoViewer} reflections={state.photoReflections.filter((reflection) => reflection.photoId === photoViewer.id)} onClose={() => setPhotoViewer(null)} onUpdate={(input) => act(() => executeData({ type: "photo.update", id: photoViewer.id, input }), "图片信息已更新")} onAddReflection={(content, reflectedAt) => act(() => executeData({ type: "photo.addReflection", photoId: photoViewer.id, content, reflectedAt }), "感想已记录")} />}
-      {completion && <CompletionDialog task={completion.task} date={completion.date} onClose={() => setCompletion(null)} onConfirm={async (completionNote) => { const done = await performTaskAction(completion.task, "complete", completion.date, completionNote); if (done) setCompletion(null); return done; }} />}
-      {view === "projects" && !projectEditor && <button className="floating-add" onClick={() => setProjectEditor("new")}>＋ 新建项目</button>}
-      {showFirstRun && <FirstRunGuide onComplete={async () => { await window.dayflowDesktop?.completeFirstRun(); setShowFirstRun(false); }} />}
+      {achievementEditor && (
+        <AchievementEditor
+          achievement={achievementEditor === "new" ? undefined : achievementEditor}
+          photos={state.photos}
+          onClose={() => setAchievementEditor(null)}
+          onSave={(value) => act(() => saveAchievement(value), achievementEditor === "new" ? "成就已创建" : "成就已更新")}
+          onDelete={
+            achievementEditor === "new"
+              ? undefined
+              : () =>
+                  act(
+                    () =>
+                      executeData({
+                        type: "achievement.delete",
+                        id: achievementEditor.id,
+                      }).then(() => setAchievementEditor(null)),
+                    "成就已删除",
+                  )
+          }
+        />
+      )}
+      {photoEditor && (
+        <PhotoImportDialog
+          categories={[...new Set(state.photos.map((photo) => photo.category))]}
+          onClose={() => setPhotoEditor(false)}
+          onInspect={(dataUrl) =>
+            executeData({ type: "photo.inspect", dataUrl }) as Promise<{
+              capturedAt: string | null;
+              latitude: number | null;
+              longitude: number | null;
+              location: string;
+            }>
+          }
+          onSave={(value) => act(() => savePhoto(value), "图片已归档")}
+        />
+      )}
+      {photoViewer && (
+        <PhotoDetails
+          photo={state.photos.find((photo) => photo.id === photoViewer.id) || photoViewer}
+          reflections={state.photoReflections.filter((reflection) => reflection.photoId === photoViewer.id)}
+          onClose={() => setPhotoViewer(null)}
+          onUpdate={(input) =>
+            act(
+              () =>
+                executeData({
+                  type: "photo.update",
+                  id: photoViewer.id,
+                  input,
+                }),
+              "图片信息已更新",
+            )
+          }
+          onUpdateCaptureThought={(content) =>
+            act(
+              () =>
+                executeData({
+                  type: "photo.updateCaptureThought",
+                  photoId: photoViewer.id,
+                  content,
+                }),
+              "拍摄时的想法已更新",
+            )
+          }
+          onAddReflection={(content, reflectedAt) =>
+            act(
+              () =>
+                executeData({
+                  type: "photo.addReflection",
+                  photoId: photoViewer.id,
+                  content,
+                  reflectedAt,
+                }),
+              "感想已记录",
+            )
+          }
+          onDelete={() => act(() => executeData({ type: "photo.delete", id: photoViewer.id }).then(() => setPhotoViewer(null)), "图片及其感想已删除")}
+        />
+      )}
+      {completion && (
+        <CompletionDialog
+          task={completion.task}
+          date={completion.date}
+          onClose={() => setCompletion(null)}
+          onConfirm={async (completionNote) => {
+            const done = await performTaskAction(completion.task, "complete", completion.date, completionNote);
+            if (done) setCompletion(null);
+            return done;
+          }}
+        />
+      )}
+      {view === "projects" && !projectEditor && (
+        <button className="floating-add" onClick={() => setProjectEditor("new")}>
+          ＋ 新建项目
+        </button>
+      )}
+      {showFirstRun && (
+        <FirstRunGuide
+          onComplete={async () => {
+            await window.dayflowDesktop?.completeFirstRun();
+            setShowFirstRun(false);
+          }}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
@@ -342,10 +831,24 @@ function greeting() {
   return hour < 11 ? "早上好，准备开始今天" : hour < 18 ? "下午好，继续推进重点" : "晚上好，收好今天的尾";
 }
 
-function Loading() { return <div className="loading-grid"><div /><div /><div /><div /></div>; }
+function Loading() {
+  return (
+    <div className="loading-grid">
+      <div />
+      <div />
+      <div />
+      <div />
+    </div>
+  );
+}
 
 function DesktopTitlebarDrag() {
-  const drag = useRef<{ pointerId: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const drag = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
   const previousClick = useRef<{ at: number; x: number; y: number } | null>(null);
   const endDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
     const active = drag.current;
@@ -366,48 +869,66 @@ function DesktopTitlebarDrag() {
     }
     previousClick.current = { at: now, x: event.screenX, y: event.screenY };
   };
-  return <div
-    className="desktop-titlebar-drag"
-    aria-hidden="true"
-    onPointerDown={(event) => {
-      if (event.button !== 0) return;
-      drag.current = { pointerId: event.pointerId, startX: event.screenX, startY: event.screenY, moved: false };
-      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Synthetic diagnostics do not own a native pointer. */ }
-      window.dayflowDesktop?.windowDragStart({ x: event.screenX, y: event.screenY });
-    }}
-    onPointerMove={(event) => {
-      const active = drag.current;
-      if (!active || active.pointerId !== event.pointerId || !(event.buttons & 1)) return;
-      if (!active.moved && Math.hypot(event.screenX - active.startX, event.screenY - active.startY) >= 4) active.moved = true;
-      window.dayflowDesktop?.windowDragMove({ x: event.screenX, y: event.screenY });
-    }}
-    onPointerUp={(event) => endDrag(event)}
-    onPointerCancel={(event) => endDrag(event, true)}
-    onLostPointerCapture={(event) => {
-      if (drag.current?.pointerId !== event.pointerId) return;
-      drag.current = null;
-      previousClick.current = null;
-      window.dayflowDesktop?.windowDragEnd();
-    }}
-  />;
+  return (
+    <div
+      className="desktop-titlebar-drag"
+      aria-hidden="true"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        drag.current = {
+          pointerId: event.pointerId,
+          startX: event.screenX,
+          startY: event.screenY,
+          moved: false,
+        };
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          /* Synthetic diagnostics do not own a native pointer. */
+        }
+        window.dayflowDesktop?.windowDragStart({
+          x: event.screenX,
+          y: event.screenY,
+        });
+      }}
+      onPointerMove={(event) => {
+        const active = drag.current;
+        if (!active || active.pointerId !== event.pointerId || !(event.buttons & 1)) return;
+        if (!active.moved && Math.hypot(event.screenX - active.startX, event.screenY - active.startY) >= 4) active.moved = true;
+        window.dayflowDesktop?.windowDragMove({
+          x: event.screenX,
+          y: event.screenY,
+        });
+      }}
+      onPointerUp={(event) => endDrag(event)}
+      onPointerCancel={(event) => endDrag(event, true)}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointerId !== event.pointerId) return;
+        drag.current = null;
+        previousClick.current = null;
+        window.dayflowDesktop?.windowDragEnd();
+      }}
+    />
+  );
 }
 
 function DesktopWindowControls({ maximized, onMaximize }: { maximized: boolean; onMaximize: () => void }) {
-  return <div className="desktop-window-controls" aria-label="窗口控制">
-    <button aria-label="最小化" onClick={() => window.dayflowDesktop?.minimize()}>—</button>
-    <button aria-label={maximized ? "还原窗口" : "最大化"} onClick={onMaximize}>{maximized ? "❐" : "□"}</button>
-    <button className="desktop-close" aria-label="关闭窗口" onClick={() => window.dayflowDesktop?.close()}>×</button>
-  </div>;
+  return (
+    <div className="desktop-window-controls" aria-label="窗口控制">
+      <button aria-label="最小化" onClick={() => window.dayflowDesktop?.minimize()}>
+        —
+      </button>
+      <button aria-label={maximized ? "还原窗口" : "最大化"} onClick={onMaximize}>
+        {maximized ? "❐" : "□"}
+      </button>
+      <button className="desktop-close" aria-label="关闭窗口" onClick={() => window.dayflowDesktop?.close()}>
+        ×
+      </button>
+    </div>
+  );
 }
 
-function LaunchCover({ state, today, closing, desktopWindow, onClose, onBackground }: {
-  state: AppState;
-  today: string;
-  closing: boolean;
-  desktopWindow: boolean;
-  onClose: () => void;
-  onBackground: (dataUrl: string | null | undefined, mode: CoverBackgroundMode) => Promise<boolean>;
-}) {
+function LaunchCover({ state, today, closing, desktopWindow, onClose, onBackground }: { state: AppState; today: string; closing: boolean; desktopWindow: boolean; onClose: () => void; onBackground: (dataUrl: string | null | undefined, mode: CoverBackgroundMode) => Promise<boolean> }) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -449,7 +970,9 @@ function LaunchCover({ state, today, closing, desktopWindow, onClose, onBackgrou
         }
       }
     })();
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+    };
   }, [wallpaperMode, loadAttempt]);
 
   const mediaFailed = (message: string) => {
@@ -463,68 +986,176 @@ function LaunchCover({ state, today, closing, desktopWindow, onClose, onBackgrou
     if (!file) return;
     setUploading(true);
     setUploadError("");
-    try { await onBackground(await readImageFile(file), "image"); }
-    catch (error) { setUploadError(error instanceof Error ? error.message : "无法读取背景图片"); }
-    finally { setUploading(false); }
+    try {
+      await onBackground(await readImageFile(file), "image");
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "无法读取背景图片");
+    } finally {
+      setUploading(false);
+    }
   };
 
   const stop = (event: React.SyntheticEvent) => event.stopPropagation();
-  return <section
-    className={cn("launch-cover", closing && "leaving", background && "custom-background", wallpaperMode && "wallpaper-background")}
-    style={background ? { backgroundImage: `url("${background}")` } : undefined}
-    aria-label="今日启动封面，点击空白处进入 Dayflow"
-    tabIndex={0}
-    onClick={onClose}
-    onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) onClose(); }}
-  >
-    {wallpaperMode && wallpaperSource?.available && (wallpaperSource.kind === "video"
-      ? <video key={wallpaperSource.url} className={cn("cover-wallpaper-media", mediaStatus === "playing" && "ready")} src={wallpaperSource.url} autoPlay loop muted playsInline aria-hidden="true" onCanPlay={() => { setMediaStatus("playing"); window.dayflowDesktop?.wallpaperPlaybackStatus("ready"); }} onError={() => mediaFailed("当前视频编码无法直接播放")} />
-      : <img key={wallpaperSource.url} className={cn("cover-wallpaper-media", mediaStatus === "playing" && "ready")} src={wallpaperSource.url} alt="" aria-hidden="true" onLoad={() => { setMediaStatus("playing"); window.dayflowDesktop?.wallpaperPlaybackStatus("ready"); }} onError={() => mediaFailed("当前图片文件无法读取")} />)}
-    <div className="cover-shade" />
-    <header className="cover-head">
-      <div className="cover-brand"><span>D</span><div><strong>Dayflow</strong><small>{wallpaperMode ? "壁纸源文件 · " : ""}今日指挥台</small></div></div>
-      <div className="cover-controls" onClick={stop}>
-        {desktopWindow && <button type="button" className={state.settings.coverBackgroundMode === "wallpaper_engine" ? "active" : ""} disabled={uploading || mediaStatus === "loading"} onClick={() => { void onBackground(undefined, "wallpaper_engine"); setLoadAttempt((attempt) => attempt + 1); }}>{mediaStatus === "loading" ? "正在读取…" : "读取壁纸文件"}</button>}
-        {(background || state.settings.coverBackgroundMode === "wallpaper_engine") && <button type="button" disabled={uploading} onClick={() => void onBackground(null, "image")}>{background ? "恢复默认" : "默认背景"}</button>}
-        <label className={cn(uploading && "busy")}>
-          <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={uploading} onChange={(event) => { void upload(event.target.files?.[0]); event.currentTarget.value = ""; }} />
-          {uploading ? "正在保存…" : "更换背景"}
-        </label>
-      </div>
-    </header>
+  return (
+    <section
+      className={cn("launch-cover", closing && "leaving", background && "custom-background", wallpaperMode && "wallpaper-background")}
+      style={background ? { backgroundImage: `url("${background}")` } : undefined}
+      aria-label="今日启动封面，点击空白处进入 Dayflow"
+      tabIndex={0}
+      onClick={onClose}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) onClose();
+      }}
+    >
+      {wallpaperMode &&
+        wallpaperSource?.available &&
+        (wallpaperSource.kind === "video" ? (
+          <video
+            key={wallpaperSource.url}
+            className={cn("cover-wallpaper-media", mediaStatus === "playing" && "ready")}
+            src={wallpaperSource.url}
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-hidden="true"
+            onCanPlay={() => {
+              setMediaStatus("playing");
+              window.dayflowDesktop?.wallpaperPlaybackStatus("ready");
+            }}
+            onError={() => mediaFailed("当前视频编码无法直接播放")}
+          />
+        ) : (
+          <img
+            key={wallpaperSource.url}
+            className={cn("cover-wallpaper-media", mediaStatus === "playing" && "ready")}
+            src={wallpaperSource.url}
+            alt=""
+            aria-hidden="true"
+            onLoad={() => {
+              setMediaStatus("playing");
+              window.dayflowDesktop?.wallpaperPlaybackStatus("ready");
+            }}
+            onError={() => mediaFailed("当前图片文件无法读取")}
+          />
+        ))}
+      <div className="cover-shade" />
+      <header className="cover-head">
+        <div className="cover-brand">
+          <span>D</span>
+          <div>
+            <strong>Dayflow</strong>
+            <small>{wallpaperMode ? "壁纸源文件 · " : ""}今日指挥台</small>
+          </div>
+        </div>
+        <div className="cover-controls" onClick={stop}>
+          {desktopWindow && (
+            <button
+              type="button"
+              className={state.settings.coverBackgroundMode === "wallpaper_engine" ? "active" : ""}
+              disabled={uploading || mediaStatus === "loading"}
+              onClick={() => {
+                void onBackground(undefined, "wallpaper_engine");
+                setLoadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              {mediaStatus === "loading" ? "正在读取…" : "读取壁纸文件"}
+            </button>
+          )}
+          {(background || state.settings.coverBackgroundMode === "wallpaper_engine") && (
+            <button type="button" disabled={uploading} onClick={() => void onBackground(null, "image")}>
+              {background ? "恢复默认" : "默认背景"}
+            </button>
+          )}
+          <label className={cn(uploading && "busy")}>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              disabled={uploading}
+              onChange={(event) => {
+                void upload(event.target.files?.[0]);
+                event.currentTarget.value = "";
+              }}
+            />
+            {uploading ? "正在保存…" : "更换背景"}
+          </label>
+        </div>
+      </header>
 
-    <div className="cover-content">
-      <div className="cover-intro">
-        <p>{dateLabel(today)}</p>
-        <h1>{greeting()}</h1>
-        <span>{ordinaryOverdue.length + recurringBacklogs.length ? `还有 ${ordinaryOverdue.length + recurringBacklogs.length} 项遗留或待补需要留意` : "没有遗留事项，可以从容开始今天"}</span>
+      <div className="cover-content">
+        <div className="cover-intro">
+          <p>{dateLabel(today)}</p>
+          <h1>{greeting()}</h1>
+          <span>{ordinaryOverdue.length + recurringBacklogs.length ? `还有 ${ordinaryOverdue.length + recurringBacklogs.length} 项遗留或待补需要留意` : "没有遗留事项，可以从容开始今天"}</span>
+        </div>
+        <div className="cover-agenda">
+          <CoverList title="遗留与待补" count={ordinaryOverdue.length + recurringBacklogs.length} tone="danger">
+            {ordinaryOverdue.slice(0, 6).map((task) => (
+              <CoverTask key={task.id} task={task} meta={task.scheduledDate ? `原计划 ${dateLabel(task.scheduledDate)}` : `截止 ${dateLabel(task.dueDate!)}`} project={task.projectId ? projectNames.get(task.projectId) : undefined} />
+            ))}
+            {recurringBacklogs.slice(0, Math.max(0, 6 - ordinaryOverdue.length)).map(({ task, backlog }) => (
+              <CoverTask key={`${task.id}-backlog`} task={task} meta={`${backlog.pendingDates.length} 次周期待补`} project={task.projectId ? projectNames.get(task.projectId) : undefined} recurring />
+            ))}
+            {!ordinaryOverdue.length && !recurringBacklogs.length && <div className="cover-empty">✓ 当前没有遗留任务</div>}
+            {remainingAttention > 0 && <div className="cover-more">另有 {remainingAttention} 项，进入后查看</div>}
+          </CoverList>
+          <CoverList title="今日安排" count={todayTasks.length} tone="today">
+            {todayTasks.slice(0, 6).map((task) => (
+              <CoverTask key={task.id} task={task} meta={task.dueDate ? `截止 ${dateLabel(task.dueDate)}` : task.recurrence ? "今日周期实例" : "今日计划"} project={task.projectId ? projectNames.get(task.projectId) : undefined} recurring={Boolean(task.recurrence)} />
+            ))}
+            {!todayTasks.length && <div className="cover-empty">今天暂无待处理安排</div>}
+            {remainingToday > 0 && <div className="cover-more">另有 {remainingToday} 项，进入后查看</div>}
+          </CoverList>
+        </div>
+        {uploadError && (
+          <p className="cover-upload-error" onClick={stop}>
+            {uploadError}
+          </p>
+        )}
+        {wallpaperMode && mediaStatus === "error" && (
+          <p className="cover-capture-error" onClick={stop}>
+            {wallpaperError}，已显示默认背景。
+            <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+              重试
+            </button>
+          </p>
+        )}
       </div>
-      <div className="cover-agenda">
-        <CoverList title="遗留与待补" count={ordinaryOverdue.length + recurringBacklogs.length} tone="danger">
-          {ordinaryOverdue.slice(0, 6).map((task) => <CoverTask key={task.id} task={task} meta={task.scheduledDate ? `原计划 ${dateLabel(task.scheduledDate)}` : `截止 ${dateLabel(task.dueDate!)}`} project={task.projectId ? projectNames.get(task.projectId) : undefined} />)}
-          {recurringBacklogs.slice(0, Math.max(0, 6 - ordinaryOverdue.length)).map(({ task, backlog }) => <CoverTask key={`${task.id}-backlog`} task={task} meta={`${backlog.pendingDates.length} 次周期待补`} project={task.projectId ? projectNames.get(task.projectId) : undefined} recurring />)}
-          {!ordinaryOverdue.length && !recurringBacklogs.length && <div className="cover-empty">✓ 当前没有遗留任务</div>}
-          {remainingAttention > 0 && <div className="cover-more">另有 {remainingAttention} 项，进入后查看</div>}
-        </CoverList>
-        <CoverList title="今日安排" count={todayTasks.length} tone="today">
-          {todayTasks.slice(0, 6).map((task) => <CoverTask key={task.id} task={task} meta={task.dueDate ? `截止 ${dateLabel(task.dueDate)}` : task.recurrence ? "今日周期实例" : "今日计划"} project={task.projectId ? projectNames.get(task.projectId) : undefined} recurring={Boolean(task.recurrence)} />)}
-          {!todayTasks.length && <div className="cover-empty">今天暂无待处理安排</div>}
-          {remainingToday > 0 && <div className="cover-more">另有 {remainingToday} 项，进入后查看</div>}
-        </CoverList>
+      <div className="cover-enter">
+        <span>点击任意空白处进入 Dayflow</span>
+        <i>↑</i>
       </div>
-      {uploadError && <p className="cover-upload-error" onClick={stop}>{uploadError}</p>}
-      {wallpaperMode && mediaStatus === "error" && <p className="cover-capture-error" onClick={stop}>{wallpaperError}，已显示默认背景。<button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>重试</button></p>}
-    </div>
-    <div className="cover-enter"><span>点击任意空白处进入 Dayflow</span><i>↑</i></div>
-  </section>;
+    </section>
+  );
 }
 
 function CoverList({ title, count, tone, children }: { title: string; count: number; tone: "danger" | "today"; children: React.ReactNode }) {
-  return <section className={cn("cover-list", tone)}><header><h2>{title}</h2><span>{count}</span></header><div>{children}</div></section>;
+  return (
+    <section className={cn("cover-list", tone)}>
+      <header>
+        <h2>{title}</h2>
+        <span>{count}</span>
+      </header>
+      <div>{children}</div>
+    </section>
+  );
 }
 
 function CoverTask({ task, meta, project, recurring }: { task: Task; meta: string; project?: string; recurring?: boolean }) {
-  return <div className="cover-task"><i /><div><strong>{task.title}</strong><small>{project && <b>{project}</b>}{recurring && <b>周期</b>}{meta}</small></div><span>{priorityLabel[task.priority]}</span></div>;
+  return (
+    <div className="cover-task">
+      <i />
+      <div>
+        <strong>{task.title}</strong>
+        <small>
+          {project && <b>{project}</b>}
+          {recurring && <b>周期</b>}
+          {meta}
+        </small>
+      </div>
+      <span>{priorityLabel[task.priority]}</span>
+    </div>
+  );
 }
 
 function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; onQuickAdd: (title: string) => Promise<boolean> }) {
@@ -551,43 +1182,152 @@ function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppS
     if (await onQuickAdd(title)) setQuick("");
     setAdding(false);
   };
-  return <div className="content-stack">
-    <section className="hero-row">
-      <div className="focus-card"><div><span className="focus-kicker">今日焦点</span><strong>{focusCount}</strong><p>项需要你的关注</p></div><div className="progress-ring" style={{ "--progress": `${Math.min(100, completedToday / Math.max(1, completedToday + focusCount) * 100)}%` } as React.CSSProperties}><span>{completedToday}</span><small>已完成</small></div></div>
-      <div className="stat-card"><span>遗留任务</span><strong className={overdueAttentionCount ? "danger-text" : ""}>{overdueAttentionCount}</strong><small>{recurringBacklogs.length ? `含 ${recurringBacklogs.length} 项周期待补` : "保持原计划日期"}</small></div>
-      <div className="stat-card"><span>未来 7 天</span><strong>{upcoming.length}</strong><small>提前留出空间</small></div>
-    </section>
-    <form className="quick-add" onSubmit={quickSubmit}><span>＋</span><input value={quick} disabled={adding} onChange={(event) => setQuick(event.target.value)} placeholder="快速添加今天要做的事…" aria-label="快速添加今日任务"/><button disabled={adding || !quick.trim()}>{adding ? "添加中…" : "加入今天"}</button></form>
-    <div className="dashboard-grid">
-      <div className="task-column">
-        {overdue.length > 0 && <TaskSection title="遗留任务" note="原计划未完成" tone="danger" tasks={overdue} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
-        {recurringBacklogs.length > 0 && <RecurrenceBacklogSection items={recurringBacklogs} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
-        <TaskSection title="今天" note={`${todayTasks.length} 项安排`} tone="today" tasks={todayTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} backlogCounts={mergedBacklogCounts} empty="今天还没有安排，给自己留一点空间。" />
-        <TaskSection title="今日已完成" note={`${completedTasks.length} 项完成`} tone="today" tasks={completedTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} empty="今天还没有完成任务，完成后会出现在这里。" />
-      </div>
-      <div className="side-column">
-        <CompactSection title="未来 7 天" tasks={upcoming} state={state} onEdit={onEdit} />
-        <AnytimeSection tasks={anytime} state={state} today={today} onEdit={onEdit} onAction={onAction} />
+  return (
+    <div className="content-stack">
+      <section className="hero-row">
+        <div className="focus-card">
+          <div>
+            <span className="focus-kicker">今日焦点</span>
+            <strong>{focusCount}</strong>
+            <p>项需要你的关注</p>
+          </div>
+          <div
+            className="progress-ring"
+            style={
+              {
+                "--progress": `${Math.min(100, (completedToday / Math.max(1, completedToday + focusCount)) * 100)}%`,
+              } as React.CSSProperties
+            }
+          >
+            <span>{completedToday}</span>
+            <small>已完成</small>
+          </div>
+        </div>
+        <div className="stat-card">
+          <span>遗留任务</span>
+          <strong className={overdueAttentionCount ? "danger-text" : ""}>{overdueAttentionCount}</strong>
+          <small>{recurringBacklogs.length ? `含 ${recurringBacklogs.length} 项周期待补` : "保持原计划日期"}</small>
+        </div>
+        <div className="stat-card">
+          <span>未来 7 天</span>
+          <strong>{upcoming.length}</strong>
+          <small>提前留出空间</small>
+        </div>
+      </section>
+      <form className="quick-add" onSubmit={quickSubmit}>
+        <span>＋</span>
+        <input value={quick} disabled={adding} onChange={(event) => setQuick(event.target.value)} placeholder="快速添加今天要做的事…" aria-label="快速添加今日任务" />
+        <button disabled={adding || !quick.trim()}>{adding ? "添加中…" : "加入今天"}</button>
+      </form>
+      <div className="dashboard-grid">
+        <div className="task-column">
+          {overdue.length > 0 && <TaskSection title="遗留任务" note="原计划未完成" tone="danger" tasks={overdue} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
+          {recurringBacklogs.length > 0 && <RecurrenceBacklogSection items={recurringBacklogs} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
+          <TaskSection title="今天" note={`${todayTasks.length} 项安排`} tone="today" tasks={todayTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} backlogCounts={mergedBacklogCounts} empty="今天还没有安排，给自己留一点空间。" />
+          <TaskSection title="今日已完成" note={`${completedTasks.length} 项完成`} tone="today" tasks={completedTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} empty="今天还没有完成任务，完成后会出现在这里。" />
+        </div>
+        <div className="side-column">
+          <CompactSection title="未来 7 天" tasks={upcoming} state={state} onEdit={onEdit} />
+          <AnytimeSection tasks={anytime} state={state} today={today} onEdit={onEdit} onAction={onAction} />
+        </div>
       </div>
     </div>
-  </div>;
+  );
 }
 
 function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction, backlogCounts, empty }: { title: string; note: string; tone: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; backlogCounts?: Map<string, number>; empty?: string }) {
-  return <section className={cn("panel task-section", tone)}><div className="section-head"><div><h2>{title}</h2><span>{note}</span></div></div>{tasks.length ? <div className="task-list">{tasks.map((task) => <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} backlogCount={backlogCounts?.get(task.id)} />)}</div> : <div className="empty"><span>✓</span><p>{empty || "这里很清爽。"}</p></div>}</section>;
+  return (
+    <section className={cn("panel task-section", tone)}>
+      <div className="section-head">
+        <div>
+          <h2>{title}</h2>
+          <span>{note}</span>
+        </div>
+      </div>
+      {tasks.length ? (
+        <div className="task-list">
+          {tasks.map((task) => (
+            <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} backlogCount={backlogCounts?.get(task.id)} />
+          ))}
+        </div>
+      ) : (
+        <div className="empty">
+          <span>✓</span>
+          <p>{empty || "这里很清爽。"}</p>
+        </div>
+      )}
+    </section>
+  );
 }
 
 function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { items: { task: Task; backlog: RecurrenceBacklog }[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  return <section className="panel task-section recurrence-backlog"><div className="section-head"><div><h2>周期待补</h2><span>{items.length} 项需要处理</span></div></div><div className="backlog-list">{items.map(({ task, backlog }) => {
-    const project = state.projects.find((item) => item.id === task.projectId);
-    const isExpanded = expanded === task.id;
-    const actionable = new Set(backlog.actionableDates);
-    return <article className="backlog-task" key={task.id}>
-      <div className="backlog-summary"><span className="backlog-icon">↻</span><button className="backlog-main" onClick={() => onEdit(task)}><span className="task-title-line"><strong>{task.title}</strong><span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span></span><span className="backlog-meta">{project && <i><b style={{ background: project.color }} />{project.name}</i>}<i>{backlog.policy === "carry" ? `待补 ${backlog.pendingDates.length} 次 · 最早 ${dateLabel(backlog.oldestDate)}` : `此前 ${backlog.pendingDates.length} 次未记录 · 最近 ${dateLabel(backlog.latestDate)}`}</i></span></button><button className="backlog-toggle" onClick={() => setExpanded(isExpanded ? null : task.id)}>{isExpanded ? "收起" : "处理"}</button></div>
-      {isExpanded && <div className="backlog-occurrences">{[...backlog.pendingDates].reverse().map((date) => <div className={cn("backlog-occurrence", !actionable.has(date) && "merged")} key={date}><div><strong>{dateLabel(date)}</strong><span>{daysBetween(date, today)} 天前应完成</span></div>{actionable.has(date) ? <div><button className="secondary" onClick={() => onAction(task, "skip", date)}>跳过</button><button className="primary" onClick={() => onAction(task, "complete", date)}>补记完成</button></div> : <small>已合并，仅保留统计</small>}</div>)}</div>}
-    </article>;
-  })}</div></section>;
+  return (
+    <section className="panel task-section recurrence-backlog">
+      <div className="section-head">
+        <div>
+          <h2>周期待补</h2>
+          <span>{items.length} 项需要处理</span>
+        </div>
+      </div>
+      <div className="backlog-list">
+        {items.map(({ task, backlog }) => {
+          const project = state.projects.find((item) => item.id === task.projectId);
+          const isExpanded = expanded === task.id;
+          const actionable = new Set(backlog.actionableDates);
+          return (
+            <article className="backlog-task" key={task.id}>
+              <div className="backlog-summary">
+                <span className="backlog-icon">↻</span>
+                <button className="backlog-main" onClick={() => onEdit(task)}>
+                  <span className="task-title-line">
+                    <strong>{task.title}</strong>
+                    <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
+                  </span>
+                  <span className="backlog-meta">
+                    {project && (
+                      <i>
+                        <b style={{ background: project.color }} />
+                        {project.name}
+                      </i>
+                    )}
+                    <i>{backlog.policy === "carry" ? `待补 ${backlog.pendingDates.length} 次 · 最早 ${dateLabel(backlog.oldestDate)}` : `此前 ${backlog.pendingDates.length} 次未记录 · 最近 ${dateLabel(backlog.latestDate)}`}</i>
+                  </span>
+                </button>
+                <button className="backlog-toggle" onClick={() => setExpanded(isExpanded ? null : task.id)}>
+                  {isExpanded ? "收起" : "处理"}
+                </button>
+              </div>
+              {isExpanded && (
+                <div className="backlog-occurrences">
+                  {[...backlog.pendingDates].reverse().map((date) => (
+                    <div className={cn("backlog-occurrence", !actionable.has(date) && "merged")} key={date}>
+                      <div>
+                        <strong>{dateLabel(date)}</strong>
+                        <span>{daysBetween(date, today)} 天前应完成</span>
+                      </div>
+                      {actionable.has(date) ? (
+                        <div>
+                          <button className="secondary" onClick={() => onAction(task, "skip", date)}>
+                            跳过
+                          </button>
+                          <button className="primary" onClick={() => onAction(task, "complete", date)}>
+                            补记完成
+                          </button>
+                        </div>
+                      ) : (
+                        <small>已合并，仅保留统计</small>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable, selected, onSelect }: { task: Task; state: AppState; date: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; backlogCount?: number; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
@@ -597,51 +1337,219 @@ function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable
   const skipped = outcome === "skipped";
   const actionable = task.status !== "archived" && (!task.recurrence || occursOn(task, date) || outcome !== null);
   const completionNote = completionNoteFor(task, state.history, date);
-  return <article className={cn("task-row", outcome && "done", skipped && "skipped", selectable && selected && "selected")}>
-    {selectable && <input type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${task.title}`} />}
-    <button className={cn("check", completed && "checked", skipped && "skipped")} disabled={!actionable} onClick={() => onAction(task, outcome ? "reopen" : "complete", date)} aria-label={!actionable ? "当前日期不可处理此任务" : skipped ? "恢复已跳过任务" : completed ? "恢复已完成任务" : "完成任务"}>{completed ? "✓" : skipped ? "×" : ""}</button>
-    <div className="task-main" onClick={() => onEdit(task)}><div className="task-title-line"><strong>{task.title}</strong><span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>{task.recurrence && <span className="cycle">↻ 周期</span>}</div><div className="meta">{project && <span><i style={{ background: project.color }} />{project.name}</span>}{task.scheduledDate && <span>计划 {dateLabel(task.scheduledDate)}</span>}{task.dueDate && <span className={task.dueDate < date ? "danger-text" : ""}>截止 {dateLabel(task.dueDate)}</span>}{backlogCount ? <span className="missed-inline">此前 {backlogCount} 次未记录</span> : null}{task.tags.slice(0, 2).map((tag) => <span key={tag}>#{tag}</span>)}</div>{completionNote && <p className="completion-note"><span>完成说明</span>{completionNote}</p>}</div>
-    {task.recurrence && actionable && !outcome && <button className="text-button" onClick={() => onAction(task, "skip", date)}>跳过</button>}
-    <button className="more" onClick={() => onEdit(task)} aria-label="编辑任务">•••</button>
-  </article>;
+  return (
+    <article className={cn("task-row", outcome && "done", skipped && "skipped", selectable && selected && "selected")}>
+      {selectable && <input type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${task.title}`} />}
+      <button className={cn("check", completed && "checked", skipped && "skipped")} disabled={!actionable} onClick={() => onAction(task, outcome ? "reopen" : "complete", date)} aria-label={!actionable ? "当前日期不可处理此任务" : skipped ? "恢复已跳过任务" : completed ? "恢复已完成任务" : "完成任务"}>
+        {completed ? "✓" : skipped ? "×" : ""}
+      </button>
+      <div className="task-main" onClick={() => onEdit(task)}>
+        <div className="task-title-line">
+          <strong>{task.title}</strong>
+          <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
+          {task.recurrence && <span className="cycle">↻ 周期</span>}
+        </div>
+        <div className="meta">
+          {project && (
+            <span>
+              <i style={{ background: project.color }} />
+              {project.name}
+            </span>
+          )}
+          {task.scheduledDate && <span>计划 {dateLabel(task.scheduledDate)}</span>}
+          {task.dueDate && <span className={task.dueDate < date ? "danger-text" : ""}>截止 {dateLabel(task.dueDate)}</span>}
+          {backlogCount ? <span className="missed-inline">此前 {backlogCount} 次未记录</span> : null}
+          {task.tags.slice(0, 2).map((tag) => (
+            <span key={tag}>#{tag}</span>
+          ))}
+        </div>
+        {completionNote && (
+          <p className="completion-note">
+            <span>完成说明</span>
+            {completionNote}
+          </p>
+        )}
+      </div>
+      {task.recurrence && actionable && !outcome && (
+        <button className="text-button" onClick={() => onAction(task, "skip", date)}>
+          跳过
+        </button>
+      )}
+      <button className="more" onClick={() => onEdit(task)} aria-label="编辑任务">
+        •••
+      </button>
+    </article>
+  );
 }
 
 function CompactSection({ title, tasks, state, onEdit }: { title: string; tasks: Task[]; state: AppState; onEdit: (task: Task) => void }) {
-  return <section className="panel compact"><div className="section-head"><h2>{title}</h2><span>{tasks.length}</span></div>{tasks.length ? tasks.map((task) => { const project = state.projects.find((item) => item.id === task.projectId); const date = task.scheduledDate || task.dueDate; return <button className="compact-task" key={task.id} onClick={() => onEdit(task)}><span className={cn("priority-dot", task.priority)} /><div><strong>{task.title}</strong><small>{date ? dateLabel(date) : project?.name || "待规划"}</small></div><span>›</span></button>; }) : <div className="compact-empty">暂无任务</div>}</section>;
+  return (
+    <section className="panel compact">
+      <div className="section-head">
+        <h2>{title}</h2>
+        <span>{tasks.length}</span>
+      </div>
+      {tasks.length ? (
+        tasks.map((task) => {
+          const project = state.projects.find((item) => item.id === task.projectId);
+          const date = task.scheduledDate || task.dueDate;
+          return (
+            <button className="compact-task" key={task.id} onClick={() => onEdit(task)}>
+              <span className={cn("priority-dot", task.priority)} />
+              <div>
+                <strong>{task.title}</strong>
+                <small>{date ? dateLabel(date) : project?.name || "待规划"}</small>
+              </div>
+              <span>›</span>
+            </button>
+          );
+        })
+      ) : (
+        <div className="compact-empty">暂无任务</div>
+      )}
+    </section>
+  );
 }
 
 function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const visibleTasks = expanded ? tasks : tasks.slice(0, 5);
-  return <section className="panel compact anytime-section">
-    <div className="section-head"><h2>无限制任务</h2><span>{tasks.length}</span></div>
-    {visibleTasks.length ? <div className="anytime-list">{visibleTasks.map((task) => {
-      const project = state.projects.find((item) => item.id === task.projectId);
-      return <article className="anytime-task" key={task.id}>
-        <button className="check" onClick={() => onAction(task, "complete", today)} aria-label={`完成任务：${task.title}`} />
-        <button className="anytime-main" onClick={() => onEdit(task)}>
-          <span className={cn("priority-dot", task.priority)} />
-          <span className="anytime-copy"><strong>{task.title}</strong><small>{project?.name || task.tags.slice(0, 2).map((tag) => `#${tag}`).join(" ") || "待规划"}</small></span>
-          <span className="anytime-arrow">›</span>
+  return (
+    <section className="panel compact anytime-section">
+      <div className="section-head">
+        <h2>无限制任务</h2>
+        <span>{tasks.length}</span>
+      </div>
+      {visibleTasks.length ? (
+        <div className="anytime-list">
+          {visibleTasks.map((task) => {
+            const project = state.projects.find((item) => item.id === task.projectId);
+            return (
+              <article className="anytime-task" key={task.id}>
+                <button className="check" onClick={() => onAction(task, "complete", today)} aria-label={`完成任务：${task.title}`} />
+                <button className="anytime-main" onClick={() => onEdit(task)}>
+                  <span className={cn("priority-dot", task.priority)} />
+                  <span className="anytime-copy">
+                    <strong>{task.title}</strong>
+                    <small>
+                      {project?.name ||
+                        task.tags
+                          .slice(0, 2)
+                          .map((tag) => `#${tag}`)
+                          .join(" ") ||
+                        "待规划"}
+                    </small>
+                  </span>
+                  <span className="anytime-arrow">›</span>
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="compact-empty">暂无任务</div>
+      )}
+      {tasks.length > 5 && (
+        <button className="anytime-toggle" onClick={() => setExpanded((current) => !current)}>
+          {expanded ? "收起" : `展开其余 ${tasks.length - 5} 项`}
         </button>
-      </article>;
-    })}</div> : <div className="compact-empty">暂无任务</div>}
-    {tasks.length > 5 && <button className="anytime-toggle" onClick={() => setExpanded((current) => !current)}>{expanded ? "收起" : `展开其余 ${tasks.length - 5} 项`}</button>}
-  </section>;
+      )}
+    </section>
+  );
 }
 
 function TasksView({ state, today, initialProject, selected, setSelected, onEdit, onAction, onBatch }: { state: AppState; today: string; initialProject: string; selected: Set<string>; setSelected: (next: Set<string>) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; onBatch: (action: "complete" | "archive") => void }) {
-  const [query, setQuery] = useState(""); const [project, setProject] = useState(initialProject); const [priority, setPriority] = useState(""); const [status, setStatus] = useState("active"); const [sort, setSort] = useState("date");
-  const tasks = useMemo(() => state.tasks.filter((task) => (!query || `${task.title} ${task.description} ${task.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase())) && taskMatchesProjectFilter(task, project) && (!priority || task.priority === priority) && (!status || task.status === status)).sort((a, b) => sort === "priority" ? ["urgent", "high", "medium", "low"].indexOf(a.priority) - ["urgent", "high", "medium", "low"].indexOf(b.priority) : (a.scheduledDate || a.dueDate || "9999").localeCompare(b.scheduledDate || b.dueDate || "9999")), [state.tasks, query, project, priority, status, sort]);
+  const [query, setQuery] = useState("");
+  const [project, setProject] = useState(initialProject);
+  const [priority, setPriority] = useState("");
+  const [status, setStatus] = useState("active");
+  const [sort, setSort] = useState("date");
+  const tasks = useMemo(() => state.tasks.filter((task) => (!query || `${task.title} ${task.description} ${task.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase())) && taskMatchesProjectFilter(task, project) && (!priority || task.priority === priority) && (!status || task.status === status)).sort((a, b) => (sort === "priority" ? ["urgent", "high", "medium", "low"].indexOf(a.priority) - ["urgent", "high", "medium", "low"].indexOf(b.priority) : (a.scheduledDate || a.dueDate || "9999").localeCompare(b.scheduledDate || b.dueDate || "9999"))), [state.tasks, query, project, priority, status, sort]);
   const selectedTasks = state.tasks.filter((task) => selected.has(task.id));
   const canCompleteSelection = selectedTasks.length > 0 && selectedTasks.every((task) => task.status === "active" && (!task.recurrence || (occursOn(task, today) && occurrenceOutcome(state.history, task.id, today) === null)));
-  const toggle = (id: string) => { const next = new Set(selected); if (next.has(id)) next.delete(id); else next.add(id); setSelected(next); };
-  return <div className="content-stack"><section className="filterbar"><label className="search"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标题、说明或标签" /></label><select value={project} onChange={(e) => setProject(e.target.value)}><option value="">全部项目</option><option value={NO_PROJECT_FILTER}>无项目任务</option>{state.projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select><select value={priority} onChange={(e) => setPriority(e.target.value)}><option value="">全部优先级</option>{Object.entries(priorityLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><select value={status} onChange={(e) => setStatus(e.target.value)}><option value="active">进行中</option><option value="completed">已完成</option><option value="archived">已归档</option><option value="">全部状态</option></select><select value={sort} onChange={(e) => setSort(e.target.value)}><option value="date">按日期</option><option value="priority">按优先级</option></select></section>
-    {selected.size > 0 && <div className="batchbar"><strong>已选择 {selected.size} 项</strong><button disabled={!canCompleteSelection} title={canCompleteSelection ? undefined : "所选任务包含今天不可完成的周期、已完成或已归档任务"} onClick={() => onBatch("complete")}>标记完成</button><button onClick={() => onBatch("archive")}>归档</button><button onClick={() => setSelected(new Set())}>取消选择</button></div>}
-    <section className="panel all-tasks"><div className="section-head"><div><h2>任务清单</h2><span>共 {tasks.length} 项</span></div><label className="select-all"><input type="checkbox" checked={tasks.length > 0 && tasks.every((task) => selected.has(task.id))} onChange={(e) => setSelected(e.target.checked ? new Set(tasks.map((task) => task.id)) : new Set())}/> 全选</label></div><div className="task-list">{tasks.map((task) => <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} selectable selected={selected.has(task.id)} onSelect={() => toggle(task.id)} />)}{tasks.length === 0 && <div className="empty"><span>⌕</span><p>没有符合条件的任务</p></div>}</div></section></div>;
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  };
+  return (
+    <div className="content-stack">
+      <section className="filterbar">
+        <label className="search">
+          <span>⌕</span>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标题、说明或标签" />
+        </label>
+        <select value={project} onChange={(e) => setProject(e.target.value)}>
+          <option value="">全部项目</option>
+          <option value={NO_PROJECT_FILTER}>无项目任务</option>
+          {state.projects.map((item) => (
+            <option value={item.id} key={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
+        <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <option value="">全部优先级</option>
+          {Object.entries(priorityLabel).map(([value, label]) => (
+            <option value={value} key={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="active">进行中</option>
+          <option value="completed">已完成</option>
+          <option value="archived">已归档</option>
+          <option value="">全部状态</option>
+        </select>
+        <select value={sort} onChange={(e) => setSort(e.target.value)}>
+          <option value="date">按日期</option>
+          <option value="priority">按优先级</option>
+        </select>
+      </section>
+      {selected.size > 0 && (
+        <div className="batchbar">
+          <strong>已选择 {selected.size} 项</strong>
+          <button disabled={!canCompleteSelection} title={canCompleteSelection ? undefined : "所选任务包含今天不可完成的周期、已完成或已归档任务"} onClick={() => onBatch("complete")}>
+            标记完成
+          </button>
+          <button onClick={() => onBatch("archive")}>归档</button>
+          <button onClick={() => setSelected(new Set())}>取消选择</button>
+        </div>
+      )}
+      <section className="panel all-tasks">
+        <div className="section-head">
+          <div>
+            <h2>任务清单</h2>
+            <span>共 {tasks.length} 项</span>
+          </div>
+          <label className="select-all">
+            <input type="checkbox" checked={tasks.length > 0 && tasks.every((task) => selected.has(task.id))} onChange={(e) => setSelected(e.target.checked ? new Set(tasks.map((task) => task.id)) : new Set())} /> 全选
+          </label>
+        </div>
+        <div className="task-list">
+          {tasks.map((task) => (
+            <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} selectable selected={selected.has(task.id)} onSelect={() => toggle(task.id)} />
+          ))}
+          {tasks.length === 0 && (
+            <div className="empty">
+              <span>⌕</span>
+              <p>没有符合条件的任务</p>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
 }
 
-const calendarPriorityOrder: Record<Task["priority"], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+const calendarPriorityOrder: Record<Task["priority"], number> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
 
 function calendarTagsFor(tasks: Task[]): { label: string; priority: Task["priority"] }[] {
   const tags: { label: string; priority: Task["priority"] }[] = [];
@@ -657,28 +1565,138 @@ function calendarTagsFor(tasks: Task[]): { label: string; priority: Task["priori
 }
 
 function CalendarView({ state, today, onEdit, onAction }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
-  const [month, setMonth] = useState(today.slice(0, 7) + "-01"); const [selectedDate, setSelectedDate] = useState(today);
-  const first = new Date(`${month}T00:00:00Z`); const mondayOffset = (first.getUTCDay() + 6) % 7; const gridStart = addDays(month, -mondayOffset); const days = Array.from({ length: 42 }, (_, index) => addDays(gridStart, index));
-  const calendarYear = Number(month.slice(0, 4)); const calendarMonth = Number(month.slice(5, 7));
+  const [month, setMonth] = useState(today.slice(0, 7) + "-01");
+  const [selectedDate, setSelectedDate] = useState(today);
+  const first = new Date(`${month}T00:00:00Z`);
+  const mondayOffset = (first.getUTCDay() + 6) % 7;
+  const gridStart = addDays(month, -mondayOffset);
+  const days = Array.from({ length: 42 }, (_, index) => addDays(gridStart, index));
+  const calendarYear = Number(month.slice(0, 4));
+  const calendarMonth = Number(month.slice(5, 7));
   const calendarYears = Array.from({ length: 201 }, (_, index) => 1900 + index);
-  const selectMonth = (year: number, monthNumber: number) => { const next = `${year}-${String(monthNumber).padStart(2, "0")}-01`; setMonth(next); setSelectedDate(next); };
-  const moveMonth = (delta: number) => { const date = new Date(`${month}T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() + delta); const next = date.toISOString().slice(0, 10); const nextYear = Number(next.slice(0, 4)); if (nextYear < 1900 || nextYear > 2100) return; setMonth(next); setSelectedDate(next); };
-  const tasksFor = (date: string) => state.tasks.filter((task) => taskAppearsOn(task, date, today)); const selectedTasks = tasksFor(selectedDate);
-  return <div className="calendar-layout"><section className="panel calendar"><div className="calendar-head"><button disabled={calendarYear === 1900 && calendarMonth === 1} onClick={() => moveMonth(-1)}>‹</button><div className="calendar-picker"><select aria-label="选择年份" value={calendarYear} onChange={(event) => selectMonth(Number(event.target.value), calendarMonth)}>{calendarYears.map((year) => <option value={year} key={year}>{year} 年</option>)}</select><select aria-label="选择月份" value={calendarMonth} onChange={(event) => selectMonth(calendarYear, Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <option value={value} key={value}>{value} 月</option>)}</select></div><button disabled={calendarYear === 2100 && calendarMonth === 12} onClick={() => moveMonth(1)}>›</button><button className="today-button" onClick={() => { setMonth(today.slice(0, 7) + "-01"); setSelectedDate(today); }}>今天</button></div><div className="weekday-row">{weekdays.map((day) => <span key={day}>周{day}</span>)}</div><div className="calendar-grid">{days.map((date) => {
-    const tasks = tasksFor(date);
-    const recurringTasks = tasks.filter((task) => task.recurrence);
-    const recurringProgress = calendarRecurringProgress(recurringTasks.map((task) => occurrenceOutcome(state.history, task.id, date)));
-    const recurringCompleted = recurringProgress.completed;
-    const tags = calendarTagsFor(tasks);
-    const visibleTags = tags.slice(0, 3);
-    const dayInfo = calendarDayInfo(date);
-    const officialDay = officialDayFor(date);
-    return <button key={date} className={cn("calendar-day", !date.startsWith(month.slice(0, 7)) && "muted", date === today && "is-today", date === selectedDate && "selected")} onClick={() => setSelectedDate(date)} aria-label={`${dateLabel(date)}，${dayInfo.lunarLabel}${tasks.length ? `，${tasks.length} 项安排` : ""}${recurringTasks.length ? `，${recurringTasks.length} 项周期` : ""}${recurringCompleted ? `，周期完成 ${recurringCompleted} 项` : ""}${officialDay ? `，${officialDay.type === "work" ? "调休上班" : "法定休假"}` : ""}`}>
-      <span className="calendar-day-head"><span className="calendar-date">{Number(date.slice(-2))}</span><span className={cn("calendar-lunar", dayInfo.emphasized && "emphasized")}>{dayInfo.lunarLabel}</span><span className="calendar-cycle-slot">{recurringTasks.length > 0 && <span className="calendar-cycle-count">↻ {recurringTasks.length}</span>}</span></span>
-      <span className="calendar-day-body"><span className="calendar-tags">{visibleTags.map((tag) => <span className={`priority-${tag.priority}`} key={tag.label}>#{tag.label}</span>)}{tags.length > visibleTags.length && <span className="calendar-tag-more">+{tags.length - visibleTags.length}</span>}</span><span className="calendar-official-slot">{officialDay && <span className={cn("calendar-official", officialDay.type)} title={officialDay.type === "work" ? "调休上班" : "法定休假"}>{officialDay.label}</span>}</span></span>
-      {date <= today && recurringProgress.visible && <span className="calendar-progress" title={`周期完成 ${recurringCompleted}/${recurringTasks.length}${recurringProgress.skipped ? `，跳过 ${recurringProgress.skipped}` : ""}`}><i style={{ width: `${recurringProgress.rate}%` }} /></span>}
-    </button>;
-  })}</div></section><aside className="panel day-agenda"><div className="section-head"><div><p className="eyebrow">当日安排</p><h2>{dateLabel(selectedDate)}</h2></div><span>{selectedTasks.length}</span></div><div className="task-list">{selectedTasks.map((task) => <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />)}{!selectedTasks.length && <div className="empty"><span>☼</span><p>这一天没有安排</p></div>}</div></aside></div>;
+  const selectMonth = (year: number, monthNumber: number) => {
+    const next = `${year}-${String(monthNumber).padStart(2, "0")}-01`;
+    setMonth(next);
+    setSelectedDate(next);
+  };
+  const moveMonth = (delta: number) => {
+    const date = new Date(`${month}T00:00:00Z`);
+    date.setUTCMonth(date.getUTCMonth() + delta);
+    const next = date.toISOString().slice(0, 10);
+    const nextYear = Number(next.slice(0, 4));
+    if (nextYear < 1900 || nextYear > 2100) return;
+    setMonth(next);
+    setSelectedDate(next);
+  };
+  const tasksFor = (date: string) => state.tasks.filter((task) => taskAppearsOn(task, date, today));
+  const selectedTasks = tasksFor(selectedDate);
+  return (
+    <div className="calendar-layout">
+      <section className="panel calendar">
+        <div className="calendar-head">
+          <button disabled={calendarYear === 1900 && calendarMonth === 1} onClick={() => moveMonth(-1)}>
+            ‹
+          </button>
+          <div className="calendar-picker">
+            <select aria-label="选择年份" value={calendarYear} onChange={(event) => selectMonth(Number(event.target.value), calendarMonth)}>
+              {calendarYears.map((year) => (
+                <option value={year} key={year}>
+                  {year} 年
+                </option>
+              ))}
+            </select>
+            <select aria-label="选择月份" value={calendarMonth} onChange={(event) => selectMonth(calendarYear, Number(event.target.value))}>
+              {Array.from({ length: 12 }, (_, index) => index + 1).map((value) => (
+                <option value={value} key={value}>
+                  {value} 月
+                </option>
+              ))}
+            </select>
+          </div>
+          <button disabled={calendarYear === 2100 && calendarMonth === 12} onClick={() => moveMonth(1)}>
+            ›
+          </button>
+          <button
+            className="today-button"
+            onClick={() => {
+              setMonth(today.slice(0, 7) + "-01");
+              setSelectedDate(today);
+            }}
+          >
+            今天
+          </button>
+        </div>
+        <div className="weekday-row">
+          {weekdays.map((day) => (
+            <span key={day}>周{day}</span>
+          ))}
+        </div>
+        <div className="calendar-grid">
+          {days.map((date) => {
+            const tasks = tasksFor(date);
+            const recurringTasks = tasks.filter((task) => task.recurrence);
+            const recurringProgress = calendarRecurringProgress(recurringTasks.map((task) => occurrenceOutcome(state.history, task.id, date)));
+            const recurringCompleted = recurringProgress.completed;
+            const tags = calendarTagsFor(tasks);
+            const visibleTags = tags.slice(0, 3);
+            const dayInfo = calendarDayInfo(date);
+            const officialDay = officialDayFor(date);
+            return (
+              <button key={date} className={cn("calendar-day", !date.startsWith(month.slice(0, 7)) && "muted", date === today && "is-today", date === selectedDate && "selected")} onClick={() => setSelectedDate(date)} aria-label={`${dateLabel(date)}，${dayInfo.lunarLabel}${tasks.length ? `，${tasks.length} 项安排` : ""}${recurringTasks.length ? `，${recurringTasks.length} 项周期` : ""}${recurringCompleted ? `，周期完成 ${recurringCompleted} 项` : ""}${officialDay ? `，${officialDay.type === "work" ? "调休上班" : "法定休假"}` : ""}`}>
+                <span className="calendar-day-head">
+                  <span className="calendar-date">{Number(date.slice(-2))}</span>
+                  <span className={cn("calendar-lunar", dayInfo.emphasized && "emphasized")}>{dayInfo.lunarLabel}</span>
+                  <span className="calendar-cycle-slot">{recurringTasks.length > 0 && <span className="calendar-cycle-count">↻ {recurringTasks.length}</span>}</span>
+                </span>
+                <span className="calendar-day-body">
+                  <span className="calendar-tags">
+                    {visibleTags.map((tag) => (
+                      <span className={`priority-${tag.priority}`} key={tag.label}>
+                        #{tag.label}
+                      </span>
+                    ))}
+                    {tags.length > visibleTags.length && <span className="calendar-tag-more">+{tags.length - visibleTags.length}</span>}
+                  </span>
+                  <span className="calendar-official-slot">
+                    {officialDay && (
+                      <span className={cn("calendar-official", officialDay.type)} title={officialDay.type === "work" ? "调休上班" : "法定休假"}>
+                        {officialDay.label}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                {date <= today && recurringProgress.visible && (
+                  <span className="calendar-progress" title={`周期完成 ${recurringCompleted}/${recurringTasks.length}${recurringProgress.skipped ? `，跳过 ${recurringProgress.skipped}` : ""}`}>
+                    <i style={{ width: `${recurringProgress.rate}%` }} />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+      <aside className="panel day-agenda">
+        <div className="section-head">
+          <div>
+            <p className="eyebrow">当日安排</p>
+            <h2>{dateLabel(selectedDate)}</h2>
+          </div>
+          <span>{selectedTasks.length}</span>
+        </div>
+        <div className="task-list">
+          {selectedTasks.map((task) => (
+            <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
+          ))}
+          {!selectedTasks.length && (
+            <div className="empty">
+              <span>☼</span>
+              <p>这一天没有安排</p>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
 }
 
 function recurrenceLabel(rule: Recurrence): string {
@@ -691,73 +1709,601 @@ function recurrenceLabel(rule: Recurrence): string {
 }
 
 function CyclesView({ state, today, onEdit }: { state: AppState; today: string; onEdit: (task: Task) => void }) {
-  const rows = useMemo(() => state.tasks.filter((task) => task.status === "active" && task.recurrence).map((task) => ({ task, progress: recurrenceProgressFor(task, state.history, today)! })).sort((a, b) => a.progress.rate - b.progress.rate || a.task.title.localeCompare(b.task.title)), [state.tasks, state.history, today]);
-  const totals = rows.reduce((value, row) => ({ expected: value.expected + row.progress.expected, completed: value.completed + row.progress.completed, skipped: value.skipped + row.progress.skipped, pending: value.pending + row.progress.pending }), { expected: 0, completed: 0, skipped: 0, pending: 0 });
-  const rate = totals.expected ? Math.round(totals.completed / totals.expected * 100) : 0;
-  return <div className="content-stack cycle-page">
-    <section className="panel cycle-overview"><div className="cycle-score" style={{ "--progress": `${rate}%` } as React.CSSProperties}><strong>{rate}%</strong><span>总体完成率</span></div><div className="cycle-overview-copy"><p className="eyebrow">从周期开始至今日</p><h2>{rows.length ? `${rows.length} 个周期正在运行` : "还没有进行中的周期任务"}</h2><p>只统计规则实际发生的日期；完成数除以应发生次数，跳过不计为完成。</p></div><div className="cycle-overview-stats"><div><strong>{totals.expected}</strong><span>应完成</span></div><div><strong>{totals.completed}</strong><span>已完成</span></div><div><strong>{totals.skipped}</strong><span>已跳过</span></div><div><strong>{totals.pending}</strong><span>未记录</span></div></div></section>
-    {rows.length ? <section className="cycle-grid">{rows.map(({ task, progress }) => { const project = state.projects.find((item) => item.id === task.projectId); return <article className="panel cycle-card" key={task.id}><i className="cycle-card-color" style={{ background: project?.color || "#167d72" }} /><div className="cycle-card-head"><div>{project && <span className="cycle-project"><i style={{ background: project.color }} />{project.name}</span>}<h2>{task.title}</h2></div><button className="more" onClick={() => onEdit(task)} aria-label={`编辑 ${task.title}`}>•••</button></div><div className="cycle-rate-row"><strong>{progress.rate}%</strong><span>{progress.completed} / {progress.expected} 次完成</span></div><div className="cycle-progress"><i style={{ width: `${progress.rate}%`, background: project?.color || "#167d72" }} /></div><div className="cycle-stats"><div><strong>{progress.expected}</strong><span>应完成</span></div><div><strong>{progress.completed}</strong><span>已完成</span></div><div><strong>{progress.skipped}</strong><span>跳过</span></div><div><strong>{progress.pending}</strong><span>未记录</span></div></div><div className="cycle-card-foot"><span>↻ {recurrenceLabel(task.recurrence!)}</span><span>{task.recurrence!.startDate} — {progress.throughDate}</span></div></article>; })}</section> : <section className="panel cycle-empty"><span>◎</span><h2>还没有周期统计</h2><p>创建周期任务后，这里会从开始日期自动累计完成率。</p></section>}
-  </div>;
+  const rows = useMemo(
+    () =>
+      state.tasks
+        .filter((task) => task.status === "active" && task.recurrence)
+        .map((task) => ({
+          task,
+          progress: recurrenceProgressFor(task, state.history, today)!,
+        }))
+        .sort((a, b) => a.progress.rate - b.progress.rate || a.task.title.localeCompare(b.task.title)),
+    [state.tasks, state.history, today],
+  );
+  const totals = rows.reduce(
+    (value, row) => ({
+      expected: value.expected + row.progress.expected,
+      completed: value.completed + row.progress.completed,
+      skipped: value.skipped + row.progress.skipped,
+      pending: value.pending + row.progress.pending,
+    }),
+    { expected: 0, completed: 0, skipped: 0, pending: 0 },
+  );
+  const rate = totals.expected ? Math.round((totals.completed / totals.expected) * 100) : 0;
+  return (
+    <div className="content-stack cycle-page">
+      <section className="panel cycle-overview">
+        <div className="cycle-score" style={{ "--progress": `${rate}%` } as React.CSSProperties}>
+          <strong>{rate}%</strong>
+          <span>总体完成率</span>
+        </div>
+        <div className="cycle-overview-copy">
+          <p className="eyebrow">从周期开始至今日</p>
+          <h2>{rows.length ? `${rows.length} 个周期正在运行` : "还没有进行中的周期任务"}</h2>
+          <p>只统计规则实际发生的日期；完成数除以应发生次数，跳过不计为完成。</p>
+        </div>
+        <div className="cycle-overview-stats">
+          <div>
+            <strong>{totals.expected}</strong>
+            <span>应完成</span>
+          </div>
+          <div>
+            <strong>{totals.completed}</strong>
+            <span>已完成</span>
+          </div>
+          <div>
+            <strong>{totals.skipped}</strong>
+            <span>已跳过</span>
+          </div>
+          <div>
+            <strong>{totals.pending}</strong>
+            <span>未记录</span>
+          </div>
+        </div>
+      </section>
+      {rows.length ? (
+        <section className="cycle-grid">
+          {rows.map(({ task, progress }) => {
+            const project = state.projects.find((item) => item.id === task.projectId);
+            return (
+              <article className="panel cycle-card" key={task.id}>
+                <i className="cycle-card-color" style={{ background: project?.color || "#167d72" }} />
+                <div className="cycle-card-head">
+                  <div>
+                    {project && (
+                      <span className="cycle-project">
+                        <i style={{ background: project.color }} />
+                        {project.name}
+                      </span>
+                    )}
+                    <h2>{task.title}</h2>
+                  </div>
+                  <button className="more" onClick={() => onEdit(task)} aria-label={`编辑 ${task.title}`}>
+                    •••
+                  </button>
+                </div>
+                <div className="cycle-rate-row">
+                  <strong>{progress.rate}%</strong>
+                  <span>
+                    {progress.completed} / {progress.expected} 次完成
+                  </span>
+                </div>
+                <div className="cycle-progress">
+                  <i
+                    style={{
+                      width: `${progress.rate}%`,
+                      background: project?.color || "#167d72",
+                    }}
+                  />
+                </div>
+                <div className="cycle-stats">
+                  <div>
+                    <strong>{progress.expected}</strong>
+                    <span>应完成</span>
+                  </div>
+                  <div>
+                    <strong>{progress.completed}</strong>
+                    <span>已完成</span>
+                  </div>
+                  <div>
+                    <strong>{progress.skipped}</strong>
+                    <span>跳过</span>
+                  </div>
+                  <div>
+                    <strong>{progress.pending}</strong>
+                    <span>未记录</span>
+                  </div>
+                </div>
+                <div className="cycle-card-foot">
+                  <span>↻ {recurrenceLabel(task.recurrence!)}</span>
+                  <span>
+                    {task.recurrence!.startDate} — {progress.throughDate}
+                  </span>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      ) : (
+        <section className="panel cycle-empty">
+          <span>◎</span>
+          <h2>还没有周期统计</h2>
+          <p>创建周期任务后，这里会从开始日期自动累计完成率。</p>
+        </section>
+      )}
+    </div>
+  );
 }
 
 function photoTimeLabel(value: string | null) {
   if (!value) return "时间未记录";
-  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("zh-CN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
 }
 
-function PhotosView({ photos, reflections, onOpen, onImport }: { photos: Photo[]; reflections: PhotoReflection[]; onOpen: (photo: Photo) => void; onImport: () => void }) {
+function PhotosView({ photos, reflections, jobs, onOpen, onImport, onBatchStart, onBatchStatus }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onBatchStart: (directory: string, category: string) => Promise<boolean>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
+  const [mode, setMode] = useState<"grid" | "map">("grid");
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
   const visible = photos.filter((photo) => category === "全部" || photo.category === category);
-  return <div className="content-stack photo-page">
-    <section className="panel photo-toolbar"><div><p className="eyebrow">PERSONAL PHOTO ARCHIVE</p><h2>{photos.length} 张图片，{categories.length} 个类别</h2><p>原图保存在媒体目录，名称、类别、拍摄信息与感想时间线保存在数据库。</p></div><div className="photo-category-filters"><button className={category === "全部" ? "active" : ""} onClick={() => setCategory("全部")}>全部</button>{categories.map((item) => <button key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item}</button>)}</div></section>
-    {visible.length ? <section className="photo-grid">{visible.map((photo) => <button className="photo-card" key={photo.id} onClick={() => onOpen(photo)}><div className="photo-card-image"><img src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} loading="lazy" decoding="async" /></div><div className="photo-card-copy"><span>{photo.category}</span><h3>{photo.name}</h3><small>{photoTimeLabel(photo.capturedAt)} · {reflections.filter((item) => item.photoId === photo.id).length} 条感想</small></div></button>)}</section> : <section className="panel photo-empty"><span>▧</span><h2>{photos.length ? "这个类别还没有图片" : "建立你的个人图片档案"}</h2><p>{photos.length ? "切换类别继续浏览。" : "导入第一张图片，记录名称、类别和拍摄时的想法。"}</p>{!photos.length && <button className="primary" onClick={onImport}>＋ 导入图片</button>}</section>}
-  </div>;
+  const latestJob = jobs[0];
+  const startBatch = async () => {
+    const directory = await window.dayflowDesktop?.selectPhotoDirectory();
+    if (!directory) return;
+    const selectedCategory = window.prompt("这些图片要归入哪个类别？", category === "全部" ? categories[0] || "未分类" : category);
+    if (selectedCategory !== null) await onBatchStart(directory, selectedCategory.trim() || "未分类");
+  };
+  return (
+    <div className="content-stack photo-page">
+      <section className="panel photo-toolbar">
+        <div>
+          <p className="eyebrow">PERSONAL PHOTO ARCHIVE</p>
+          <h2>
+            {photos.length} 张图片，{categories.length} 个类别
+          </h2>
+          <p>EXIF 会自动填充拍摄时间与 GPS；地图只在本机按坐标绘制，不会上传位置。</p>
+        </div>
+        <div className="photo-toolbar-actions">
+          <button className="secondary" onClick={() => void startBatch()}>
+            ▤ 批量目录导入
+          </button>
+          <div className="photo-view-switch">
+            <button className={mode === "grid" ? "active" : ""} onClick={() => setMode("grid")}>
+              图片
+            </button>
+            <button className={mode === "map" ? "active" : ""} onClick={() => setMode("map")}>
+              地图
+            </button>
+          </div>
+        </div>
+        <div className="photo-category-filters">
+          <button className={category === "全部" ? "active" : ""} onClick={() => setCategory("全部")}>
+            全部
+          </button>
+          {categories.map((item) => (
+            <button key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>
+              {item}
+            </button>
+          ))}
+        </div>
+      </section>
+      {latestJob && (
+        <section className="panel photo-import-job">
+          <div>
+            <strong>{latestJob.status === "completed" ? "最近一次目录导入已完成" : latestJob.status === "paused" ? "目录导入已暂停" : "正在后台逐张导入"}</strong>
+            <small>{latestJob.rootPath}</small>
+          </div>
+          <div className="photo-import-progress">
+            <i
+              style={{
+                width: `${latestJob.total ? ((latestJob.total - latestJob.pending) / latestJob.total) * 100 : 100}%`,
+              }}
+            />
+          </div>
+          <span>
+            {latestJob.imported} 已导入 · {latestJob.skipped} 重复 · {latestJob.failed} 失败 · {latestJob.pending} 待处理
+          </span>
+          {latestJob.status !== "completed" && (
+            <button className="secondary" onClick={() => void onBatchStatus(latestJob, latestJob.status === "paused" ? "resume" : "pause")}>
+              {latestJob.status === "paused" ? "继续" : "暂停"}
+            </button>
+          )}
+        </section>
+      )}
+      {mode === "map" ? (
+        <PhotoMap photos={visible} onOpen={onOpen} />
+      ) : visible.length ? (
+        <section className="photo-grid">
+          {visible.map((photo) => (
+            <button className="photo-card" key={photo.id} onClick={() => onOpen(photo)}>
+              <div className="photo-card-image">
+                <img src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} loading="lazy" decoding="async" />
+              </div>
+              <div className="photo-card-copy">
+                <span>{photo.category}</span>
+                <h3>{photo.name}</h3>
+                <small>
+                  {photoTimeLabel(photo.capturedAt)} · {reflections.filter((item) => item.photoId === photo.id).length} 条感想
+                </small>
+              </div>
+            </button>
+          ))}
+        </section>
+      ) : (
+        <section className="panel photo-empty">
+          <span>▧</span>
+          <h2>{photos.length ? "这个类别还没有图片" : "建立你的个人图片档案"}</h2>
+          <p>{photos.length ? "切换类别继续浏览。" : "导入第一张图片，记录名称、类别和拍摄时的想法。"}</p>
+          {!photos.length && (
+            <button className="primary" onClick={onImport}>
+              ＋ 导入图片
+            </button>
+          )}
+        </section>
+      )}
+    </div>
+  );
 }
 
-function PhotoImportDialog({ categories, onClose, onSave }: { categories: string[]; onClose: () => void; onSave: (value: PhotoDraft) => Promise<boolean> }) {
+function PhotoMap({ photos, onOpen }: { photos: Photo[]; onOpen: (photo: Photo) => void }) {
+  const located = photos.filter((photo) => photo.latitude !== null && photo.longitude !== null);
+  return (
+    <section className="panel photo-map-panel">
+      <div className="photo-map-copy">
+        <div>
+          <h3>离线坐标地图</h3>
+          <p>
+            {located.length} 张有 GPS 坐标；{photos.length - located.length} 张尚未定位。
+          </p>
+        </div>
+        <small>等距圆柱投影 · 经度 / 纬度</small>
+      </div>
+      <svg className="photo-map" viewBox="0 0 1000 500" role="img" aria-label="照片拍摄位置地图">
+        {[-120, -60, 0, 60, 120].map((lon) => (
+          <line key={`lon-${lon}`} x1={((lon + 180) / 360) * 1000} y1="0" x2={((lon + 180) / 360) * 1000} y2="500" />
+        ))}
+        {[-60, -30, 0, 30, 60].map((lat) => (
+          <line key={`lat-${lat}`} x1="0" y1={((90 - lat) / 180) * 500} x2="1000" y2={((90 - lat) / 180) * 500} />
+        ))}
+        <path className="photo-map-land" d="M75 145L150 95 265 125 300 210 235 250 190 385 125 320 110 225ZM455 105L535 90 620 130 690 105 830 145 925 120 960 230 865 285 750 250 650 350 555 315 520 220 445 185Z" />
+        {located.map((photo) => (
+          <g className="photo-map-pin" key={photo.id} transform={`translate(${(((photo.longitude! + 180) / 360) * 1000).toFixed(2)} ${(((90 - photo.latitude!) / 180) * 500).toFixed(2)})`} role="button" tabIndex={0} aria-label={photo.name} onClick={() => onOpen(photo)} onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && onOpen(photo)}>
+            <circle r="11" />
+            <circle r="4" />
+            <title>
+              {photo.name} · {photo.location}
+            </title>
+          </g>
+        ))}
+      </svg>
+    </section>
+  );
+}
+
+function PhotoImportDialog({
+  categories,
+  onClose,
+  onInspect,
+  onSave,
+}: {
+  categories: string[];
+  onClose: () => void;
+  onInspect: (dataUrl: string) => Promise<{
+    capturedAt: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    location: string;
+  }>;
+  onSave: (value: PhotoDraft) => Promise<boolean>;
+}) {
   const [dataUrl, setDataUrl] = useState("");
   const [name, setName] = useState("");
   const [category, setCategory] = useState(categories[0] || "未分类");
   const [capturedAt, setCapturedAt] = useState("");
   const [location, setLocation] = useState("");
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [, setInspecting] = useState(false);
   const [captureThought, setCaptureThought] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const choose = async (file?: File) => {
     if (!file) return;
     try {
-      setDataUrl(await readImageFile(file));
+      const value = await readImageFile(file);
+      setDataUrl(value);
       setName((current) => current || file.name.replace(/\.[^.]+$/, ""));
+      setInspecting(true);
+      const metadata = await onInspect(value);
+      if (metadata.capturedAt) setCapturedAt(toLocalDateTimeInput(metadata.capturedAt));
+      if (metadata.location) setLocation(metadata.location);
+      setLatitude(metadata.latitude);
+      setLongitude(metadata.longitude);
+      setInspecting(false);
       setError("");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "图片读取失败"); }
+    } catch (cause) {
+      setInspecting(false);
+      setError(cause instanceof Error ? cause.message : "图片读取失败");
+    }
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!dataUrl) { setError("请先选择图片"); return; }
+    if (!dataUrl) {
+      setError("请先选择图片");
+      return;
+    }
     setSaving(true);
-    const saved = await onSave({ dataUrl, name: name.trim(), category: category.trim() || "未分类", capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null, location: location.trim(), captureThought: captureThought.trim() });
+    const saved = await onSave({
+      dataUrl,
+      name: name.trim(),
+      category: category.trim() || "未分类",
+      capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null,
+      location: location.trim(),
+      latitude,
+      longitude,
+      captureThought: captureThought.trim(),
+    });
     if (!saved) setSaving(false);
   };
-  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="drawer photo-import-drawer" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">IMPORT PHOTO</p><h2>归档一张图片</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="form-body"><div className="field wide"><span>图片文件</span>{dataUrl ? <div className="photo-import-preview"><img src={dataUrl} alt="待导入图片预览" /><label><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} />更换图片</label></div> : <label className="achievement-image-upload"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} /><span>＋</span><strong>选择本地图片</strong><small>单张最大 64 MB，支持 PNG、JPEG、WebP、GIF</small></label>}</div><label className="field wide"><span>图片名称</span><input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="给这张图片一个容易回忆的名字" /></label><label className="field"><span>类别</span><input required maxLength={80} list="photo-category-list" value={category} onChange={(event) => setCategory(event.target.value)} /><datalist id="photo-category-list">{categories.map((item) => <option value={item} key={item} />)}</datalist></label><label className="field"><span>拍摄时间</span><input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} /></label><label className="field wide"><span>地点</span><input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} placeholder="例如：香港 · 西贡" /></label><label className="field wide"><span>拍摄时的想法（可留空）</span><textarea rows={4} maxLength={4000} value={captureThought} onChange={(event) => setCaptureThought(event.target.value)} placeholder="默认会创建一条空的‘拍摄时的想法’，以后可以继续追加感想。" /></label>{error && <p className="form-error wide">{error}</p>}</div><div className="drawer-foot"><div /><div><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving || !dataUrl || !name.trim()}>{saving ? "正在归档…" : "保存到图片档案"}</button></div></div></form></div>;
+  return (
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+      <form className="drawer photo-import-drawer" onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">IMPORT PHOTO</p>
+            <h2>归档一张图片</h2>
+          </div>
+          <button type="button" className="close" disabled={saving} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="form-body">
+          <div className="field wide">
+            <span>图片文件</span>
+            {dataUrl ? (
+              <div className="photo-import-preview">
+                <img src={dataUrl} alt="待导入图片预览" />
+                <label>
+                  <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} />
+                  更换图片
+                </label>
+              </div>
+            ) : (
+              <label className="achievement-image-upload">
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void choose(event.target.files?.[0])} />
+                <span>＋</span>
+                <strong>选择本地图片</strong>
+                <small>单张最大 64 MB，支持 PNG、JPEG、WebP、GIF</small>
+              </label>
+            )}
+          </div>
+          <label className="field wide">
+            <span>图片名称</span>
+            <input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="给这张图片一个容易回忆的名字" />
+          </label>
+          <label className="field">
+            <span>类别</span>
+            <input required maxLength={80} list="photo-category-list" value={category} onChange={(event) => setCategory(event.target.value)} />
+            <datalist id="photo-category-list">
+              {categories.map((item) => (
+                <option value={item} key={item} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>拍摄时间</span>
+            <input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} />
+          </label>
+          <label className="field wide">
+            <span>地点</span>
+            <input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} placeholder="例如：香港 · 西贡" />
+          </label>
+          <label className="field wide">
+            <span>拍摄时的想法（可留空）</span>
+            <textarea rows={4} maxLength={4000} value={captureThought} onChange={(event) => setCaptureThought(event.target.value)} placeholder="默认会创建一条空的‘拍摄时的想法’，以后可以继续追加感想。" />
+          </label>
+          {error && <p className="form-error wide">{error}</p>}
+        </div>
+        <div className="drawer-foot">
+          <div />
+          <div>
+            <button type="button" className="secondary" disabled={saving} onClick={onClose}>
+              取消
+            </button>
+            <button className="primary" disabled={saving || !dataUrl || !name.trim()}>
+              {saving ? "正在归档…" : "保存到图片档案"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
 }
 
-function PhotoDetails({ photo, reflections, onClose, onUpdate, onAddReflection }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location">>) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean> }) {
+function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(photo.name);
   const [category, setCategory] = useState(photo.category);
   const [capturedAt, setCapturedAt] = useState(toLocalDateTimeInput(photo.capturedAt));
   const [location, setLocation] = useState(photo.location);
+  const [latitude, setLatitude] = useState(photo.latitude?.toString() || "");
+  const [longitude, setLongitude] = useState(photo.longitude?.toString() || "");
+  const captureReflection = reflections.find((reflection) => reflection.kind === "capture");
+  const [captureThought, setCaptureThought] = useState(captureReflection?.content || "");
+  const [editingCapture, setEditingCapture] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [adding, setAdding] = useState(false);
   const [content, setContent] = useState("");
   const [reflectedAt, setReflectedAt] = useState(toLocalDateTimeInput(new Date().toISOString()));
   const saveMetadata = async () => {
-    if (await onUpdate({ name: name.trim(), category: category.trim() || "未分类", capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null, location: location.trim() })) setEditing(false);
+    if (
+      await onUpdate({
+        name: name.trim(),
+        category: category.trim() || "未分类",
+        capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null,
+        location: location.trim(),
+        latitude: latitude ? Number(latitude) : null,
+        longitude: longitude ? Number(longitude) : null,
+      })
+    )
+      setEditing(false);
   };
   const addReflection = async () => {
-    if (await onAddReflection(content.trim(), new Date(reflectedAt).toISOString())) { setContent(""); setReflectedAt(toLocalDateTimeInput(new Date().toISOString())); setAdding(false); }
+    if (await onAddReflection(content.trim(), new Date(reflectedAt).toISOString())) {
+      setContent("");
+      setReflectedAt(toLocalDateTimeInput(new Date().toISOString()));
+      setAdding(false);
+    }
   };
-  return <div className="overlay photo-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="photo-detail" role="dialog" aria-modal="true" aria-labelledby={`photo-title-${photo.id}`}><button className="close photo-detail-close" onClick={onClose}>×</button><div className="photo-detail-image"><img src={photoAssetUrl(photo.assetPath)} alt={photo.name} /></div><div className="photo-detail-body"><div className="photo-detail-heading"><div><span>{photo.category}</span><h2 id={`photo-title-${photo.id}`}>{photo.name}</h2><p>{photoTimeLabel(photo.capturedAt)}{photo.location ? ` · ${photo.location}` : ""}</p></div><button className="secondary" onClick={() => setEditing((value) => !value)}>{editing ? "取消编辑" : "编辑信息"}</button></div>{editing && <div className="photo-metadata-form"><label className="field"><span>名称</span><input maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label><label className="field"><span>类别</span><input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} /></label><label className="field"><span>拍摄时间</span><input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} /></label><label className="field"><span>地点</span><input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} /></label><button className="primary" disabled={!name.trim()} onClick={() => void saveMetadata()}>保存信息</button></div>}<div className="photo-reflection-head"><div><p className="eyebrow">REFLECTION TIMELINE</p><h3>各时段的感想</h3></div><button className="primary" onClick={() => setAdding(true)}>＋ 新增感想</button></div>{adding && <div className="photo-reflection-form"><label className="field"><span>记录时间</span><input type="datetime-local" value={reflectedAt} onChange={(event) => setReflectedAt(event.target.value)} /></label><label className="field"><span>感想</span><textarea autoFocus rows={4} maxLength={4000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="此刻再看到这张图片，你想到了什么？" /></label><div><button className="secondary" onClick={() => setAdding(false)}>取消</button><button className="primary" disabled={!content.trim() || !reflectedAt} onClick={() => void addReflection()}>保存感想</button></div></div>}<div className="photo-timeline">{[...reflections].sort((a, b) => b.reflectedAt.localeCompare(a.reflectedAt)).map((reflection) => <article key={reflection.id} className={reflection.kind === "capture" ? "capture" : ""}><i /><div><span>{reflection.kind === "capture" ? "拍摄时的想法" : photoTimeLabel(reflection.reflectedAt)}</span><p>{reflection.content || "（当时没有留下文字）"}</p></div></article>)}</div></div></section></div>;
+  const saveCaptureThought = async () => {
+    if (await onUpdateCaptureThought(captureThought)) setEditingCapture(false);
+  };
+  return (
+    <div className="overlay photo-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="photo-detail" role="dialog" aria-modal="true" aria-labelledby={`photo-title-${photo.id}`}>
+        <button className="close photo-detail-close" onClick={onClose}>
+          ×
+        </button>
+        <div className="photo-detail-image">
+          <img src={photoAssetUrl(photo.assetPath)} alt={photo.name} />
+        </div>
+        <div className="photo-detail-body">
+          <div className="photo-detail-heading">
+            <div>
+              <span>{photo.category}</span>
+              <h2 id={`photo-title-${photo.id}`}>{photo.name}</h2>
+              <p>
+                {photoTimeLabel(photo.capturedAt)}
+                {photo.location ? ` · ${photo.location}` : ""}
+              </p>
+              {photo.latitude !== null && photo.longitude !== null && (
+                <small>
+                  GPS {photo.latitude.toFixed(6)}, {photo.longitude.toFixed(6)}
+                </small>
+              )}
+            </div>
+            <button className="secondary" onClick={() => setEditing((value) => !value)}>
+              {editing ? "取消编辑" : "编辑信息"}
+            </button>
+          </div>
+          {editing && (
+            <div className="photo-metadata-form">
+              <label className="field">
+                <span>名称</span>
+                <input maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>类别</span>
+                <input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>拍摄时间</span>
+                <input type="datetime-local" value={capturedAt} onChange={(event) => setCapturedAt(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>地点</span>
+                <input maxLength={300} value={location} onChange={(event) => setLocation(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>纬度</span>
+                <input type="number" min={-90} max={90} step="any" value={latitude} onChange={(event) => setLatitude(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>经度</span>
+                <input type="number" min={-180} max={180} step="any" value={longitude} onChange={(event) => setLongitude(event.target.value)} />
+              </label>
+              <button className="primary" disabled={!name.trim()} onClick={() => void saveMetadata()}>
+                保存信息
+              </button>
+            </div>
+          )}
+          <div className="photo-capture-thought">
+            <div>
+              <span>拍摄时的想法</span>
+              {editingCapture ? <textarea rows={4} maxLength={4000} value={captureThought} onChange={(event) => setCaptureThought(event.target.value)} /> : <p>{captureReflection?.content || "（当时没有留下文字）"}</p>}
+            </div>
+            {editingCapture ? (
+              <div>
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    setCaptureThought(captureReflection?.content || "");
+                    setEditingCapture(false);
+                  }}
+                >
+                  取消
+                </button>
+                <button className="primary" onClick={() => void saveCaptureThought()}>
+                  保存
+                </button>
+              </div>
+            ) : (
+              <button className="secondary" onClick={() => setEditingCapture(true)}>
+                编辑
+              </button>
+            )}
+          </div>
+          <div className="photo-reflection-head">
+            <div>
+              <p className="eyebrow">REFLECTION TIMELINE</p>
+              <h3>后续感想</h3>
+            </div>
+            <button className="primary" onClick={() => setAdding(true)}>
+              ＋ 新增感想
+            </button>
+          </div>
+          {adding && (
+            <div className="photo-reflection-form">
+              <label className="field">
+                <span>记录时间</span>
+                <input type="datetime-local" value={reflectedAt} onChange={(event) => setReflectedAt(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>感想</span>
+                <textarea autoFocus rows={4} maxLength={4000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="此刻再看到这张图片，你想到了什么？" />
+              </label>
+              <div>
+                <button className="secondary" onClick={() => setAdding(false)}>
+                  取消
+                </button>
+                <button className="primary" disabled={!content.trim() || !reflectedAt} onClick={() => void addReflection()}>
+                  保存感想
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="photo-timeline">
+            {[...reflections]
+              .filter((reflection) => reflection.kind === "reflection")
+              .sort((a, b) => b.reflectedAt.localeCompare(a.reflectedAt))
+              .map((reflection) => (
+                <article key={reflection.id}>
+                  <i />
+                  <div>
+                    <span>{photoTimeLabel(reflection.reflectedAt)}</span>
+                    <p>{reflection.content}</p>
+                  </div>
+                </article>
+              ))}
+          </div>
+          <div className="photo-delete-zone">
+            {confirmDelete ? (
+              <span className="delete-confirm">
+                将永久删除原图、缩略图和全部感想。确定？ <button onClick={() => void onDelete()}>确认删除</button>
+                <button onClick={() => setConfirmDelete(false)}>取消</button>
+              </span>
+            ) : (
+              <button className="danger-link" onClick={() => setConfirmDelete(true)}>
+                删除这张图片
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function AchievementIcon({ achievement, preview, thumbnail = false }: { achievement?: Achievement; preview?: { type: "preset" | "upload"; value: string }; thumbnail?: boolean }) {
@@ -772,58 +2318,234 @@ function AchievementsView({ state, onCreate, onView, onEdit, onToggle }: { state
   const level = achievementLevelForExperience(totalExperience);
   const achievedCount = state.achievements.filter((achievement) => achievement.status === "achieved").length;
   const achievements = state.achievements.filter((achievement) => filter === "all" || achievement.status === filter).sort((a, b) => compareAchievements(a, b, sort));
-  return <div className="content-stack achievement-page">
-    <section className={cn("achievement-hero", `tier-${level.tier.id}`)}>
-      <div className="level-emblem"><span>LV</span><strong>{level.level}</strong></div>
-      <div className="level-copy"><p className="eyebrow">ACHIEVEMENT LEVEL</p><h2>{level.tier.name} · 等级 {level.level}</h2><p>每一次达成都在积累你的个人轨迹。</p><div className="level-progress"><i style={{ width: `${level.progress}%` }} /></div><div className="level-progress-label"><span>{level.experienceInLevel} / {level.experienceForNext} XP</span><span>距离等级 {level.level + 1} 还需 {level.experienceForNext - level.experienceInLevel} XP</span></div></div>
-      <div className="achievement-summary"><div><strong>{totalExperience}</strong><span>总经验</span></div><div><strong>{achievedCount}</strong><span>已达成</span></div><div><strong>{state.achievements.length - achievedCount}</strong><span>待解锁</span></div></div>
-    </section>
-    <section className="achievement-toolbar"><div><h2>我的成就</h2><span>用你认可的方式定义值得纪念的节点</span></div><div className="achievement-toolbar-controls"><div className="achievement-filters"><button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>全部 {state.achievements.length}</button><button className={filter === "achieved" ? "active" : ""} onClick={() => setFilter("achieved")}>已达成 {achievedCount}</button><button className={filter === "locked" ? "active" : ""} onClick={() => setFilter("locked")}>待解锁 {state.achievements.length - achievedCount}</button></div><label className="achievement-sort"><span>排序</span><select value={sort} onChange={(event) => setSort(event.target.value as AchievementSort)}><option value="achievedAt">达成时间（最新）</option><option value="rarity">稀有度（高到低）</option></select></label></div></section>
-    {achievements.length ? <section className="achievement-grid">{achievements.map((achievement) => {
-      const rarity = achievementRarityForExperience(achievement.experience);
-      return <article className={cn("achievement-card", achievement.status, `rarity-${rarity.id}`)} key={achievement.id} role="button" tabIndex={0} aria-label={`查看成就：${achievement.name}`} onClick={() => onView(achievement)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onView(achievement); } }}>
-        {achievement.imagePath && <div className="achievement-cover"><img src={achievementAssetUrl(achievement.imagePath, true)} alt="" loading="lazy" decoding="async" /></div>}
-        <div className="achievement-card-body">
-          <div className="achievement-card-head"><div className="achievement-icon"><AchievementIcon achievement={achievement} thumbnail /></div><div><span className="achievement-status">{achievement.status === "achieved" ? "✓ 已达成" : "尚未达成"}</span><h3>{achievement.name}</h3></div><button className="more" onClick={(event) => { event.stopPropagation(); onEdit(achievement); }} aria-label={`编辑 ${achievement.name}`}>•••</button></div>
-          <div className="achievement-rewards"><span className="achievement-rarity" title={`稀有度：${rarity.name}`}>{rarity.name}</span><span className="achievement-xp">+{achievement.experience} XP</span></div>
-          <div className="achievement-condition"><span>达成条件</span><p>{achievement.condition}</p></div>
-          <div className="achievement-achieved-time"><span>达成时间</span><strong>{achievementTimeLabel(achievement.achievedAt)}</strong></div>
-          <div className="achievement-card-foot"><span>点击查看详情</span><button className={achievement.status === "achieved" ? "secondary" : "primary"} onClick={(event) => { event.stopPropagation(); onToggle(achievement); }}>{achievement.status === "achieved" ? "撤销达成" : "标记达成"}</button></div>
+  return (
+    <div className="content-stack achievement-page">
+      <section className={cn("achievement-hero", `tier-${level.tier.id}`)}>
+        <div className="level-emblem">
+          <span>LV</span>
+          <strong>{level.level}</strong>
         </div>
-      </article>;
-    })}</section> : <section className="panel achievement-empty"><span>🏆</span><h2>{state.achievements.length ? "这个筛选下还没有成就" : "定义你的第一个成就"}</h2><p>{state.achievements.length ? "切换筛选条件查看其他成就。" : "它可以是一次远行、一段坚持，或任何你认为值得纪念的时刻。"}</p>{!state.achievements.length && <button className="primary" onClick={onCreate}>＋ 创建成就</button>}</section>}
-  </div>;
+        <div className="level-copy">
+          <p className="eyebrow">ACHIEVEMENT LEVEL</p>
+          <h2>
+            {level.tier.name} · 等级 {level.level}
+          </h2>
+          <p>每一次达成都在积累你的个人轨迹。</p>
+          <div className="level-progress">
+            <i style={{ width: `${level.progress}%` }} />
+          </div>
+          <div className="level-progress-label">
+            <span>
+              {level.experienceInLevel} / {level.experienceForNext} XP
+            </span>
+            <span>
+              距离等级 {level.level + 1} 还需 {level.experienceForNext - level.experienceInLevel} XP
+            </span>
+          </div>
+        </div>
+        <div className="achievement-summary">
+          <div>
+            <strong>{totalExperience}</strong>
+            <span>总经验</span>
+          </div>
+          <div>
+            <strong>{achievedCount}</strong>
+            <span>已达成</span>
+          </div>
+          <div>
+            <strong>{state.achievements.length - achievedCount}</strong>
+            <span>待解锁</span>
+          </div>
+        </div>
+      </section>
+      <section className="achievement-toolbar">
+        <div>
+          <h2>我的成就</h2>
+          <span>用你认可的方式定义值得纪念的节点</span>
+        </div>
+        <div className="achievement-toolbar-controls">
+          <div className="achievement-filters">
+            <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
+              全部 {state.achievements.length}
+            </button>
+            <button className={filter === "achieved" ? "active" : ""} onClick={() => setFilter("achieved")}>
+              已达成 {achievedCount}
+            </button>
+            <button className={filter === "locked" ? "active" : ""} onClick={() => setFilter("locked")}>
+              待解锁 {state.achievements.length - achievedCount}
+            </button>
+          </div>
+          <label className="achievement-sort">
+            <span>排序</span>
+            <select value={sort} onChange={(event) => setSort(event.target.value as AchievementSort)}>
+              <option value="achievedAt">达成时间（最新）</option>
+              <option value="rarity">稀有度（高到低）</option>
+            </select>
+          </label>
+        </div>
+      </section>
+      {achievements.length ? (
+        <section className="achievement-grid">
+          {achievements.map((achievement) => {
+            const rarity = achievementRarityForExperience(achievement.experience);
+            return (
+              <article
+                className={cn("achievement-card", achievement.status, `rarity-${rarity.id}`)}
+                key={achievement.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`查看成就：${achievement.name}`}
+                onClick={() => onView(achievement)}
+                onKeyDown={(event) => {
+                  if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    onView(achievement);
+                  }
+                }}
+              >
+                {achievement.imagePath && (
+                  <div className="achievement-cover">
+                    <img src={achievementAssetUrl(achievement.imagePath, true)} alt="" loading="lazy" decoding="async" />
+                  </div>
+                )}
+                <div className="achievement-card-body">
+                  <div className="achievement-card-head">
+                    <div className="achievement-icon">
+                      <AchievementIcon achievement={achievement} thumbnail />
+                    </div>
+                    <div>
+                      <span className="achievement-status">{achievement.status === "achieved" ? "✓ 已达成" : "尚未达成"}</span>
+                      <h3>{achievement.name}</h3>
+                    </div>
+                    <button
+                      className="more"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onEdit(achievement);
+                      }}
+                      aria-label={`编辑 ${achievement.name}`}
+                    >
+                      •••
+                    </button>
+                  </div>
+                  <div className="achievement-rewards">
+                    <span className="achievement-rarity" title={`稀有度：${rarity.name}`}>
+                      {rarity.name}
+                    </span>
+                    <span className="achievement-xp">+{achievement.experience} XP</span>
+                  </div>
+                  <div className="achievement-condition">
+                    <span>达成条件</span>
+                    <p>{achievement.condition}</p>
+                  </div>
+                  <div className="achievement-achieved-time">
+                    <span>达成时间</span>
+                    <strong>{achievementTimeLabel(achievement.achievedAt)}</strong>
+                  </div>
+                  <div className="achievement-card-foot">
+                    <span>点击查看详情</span>
+                    <button
+                      className={achievement.status === "achieved" ? "secondary" : "primary"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onToggle(achievement);
+                      }}
+                    >
+                      {achievement.status === "achieved" ? "撤销达成" : "标记达成"}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      ) : (
+        <section className="panel achievement-empty">
+          <span>🏆</span>
+          <h2>{state.achievements.length ? "这个筛选下还没有成就" : "定义你的第一个成就"}</h2>
+          <p>{state.achievements.length ? "切换筛选条件查看其他成就。" : "它可以是一次远行、一段坚持，或任何你认为值得纪念的时刻。"}</p>
+          {!state.achievements.length && (
+            <button className="primary" onClick={onCreate}>
+              ＋ 创建成就
+            </button>
+          )}
+        </section>
+      )}
+    </div>
+  );
 }
 
 function AchievementDetails({ achievement, onClose }: { achievement: Achievement; onClose: () => void }) {
   const rarity = achievementRarityForExperience(achievement.experience);
-  return <div className="overlay achievement-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()} onKeyDown={(event) => event.key === "Escape" && onClose()}>
-    <section className={cn("achievement-detail", `rarity-${rarity.id}`)} role="dialog" aria-modal="true" aria-labelledby={`achievement-detail-${achievement.id}`}>
-      <button className="close achievement-detail-close" autoFocus onClick={onClose} aria-label="关闭成就详情">×</button>
-      {achievement.imagePath && <div className="achievement-detail-cover"><img src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} /></div>}
-      <div className="achievement-detail-body">
-        <div className="achievement-detail-heading">
-          <div className="achievement-icon"><AchievementIcon achievement={achievement} /></div>
-          <div><span className="achievement-status">{achievement.status === "achieved" ? "✓ 已达成" : "尚未达成"}</span><h2 id={`achievement-detail-${achievement.id}`}>{achievement.name}</h2></div>
+  return (
+    <div className="overlay achievement-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()} onKeyDown={(event) => event.key === "Escape" && onClose()}>
+      <section className={cn("achievement-detail", `rarity-${rarity.id}`)} role="dialog" aria-modal="true" aria-labelledby={`achievement-detail-${achievement.id}`}>
+        <button className="close achievement-detail-close" autoFocus onClick={onClose} aria-label="关闭成就详情">
+          ×
+        </button>
+        {achievement.imagePath && (
+          <div className="achievement-detail-cover">
+            <img src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} />
+          </div>
+        )}
+        <div className="achievement-detail-body">
+          <div className="achievement-detail-heading">
+            <div className="achievement-icon">
+              <AchievementIcon achievement={achievement} />
+            </div>
+            <div>
+              <span className="achievement-status">{achievement.status === "achieved" ? "✓ 已达成" : "尚未达成"}</span>
+              <h2 id={`achievement-detail-${achievement.id}`}>{achievement.name}</h2>
+            </div>
+          </div>
+          <div className="achievement-rewards">
+            <span className="achievement-rarity">{rarity.name}</span>
+            <span className="achievement-xp">+{achievement.experience} XP</span>
+          </div>
+          <div className="achievement-detail-section">
+            <span>达成条件</span>
+            <p>{achievement.condition}</p>
+          </div>
+          <div className="achievement-detail-section">
+            <span>成就介绍</span>
+            <p>{achievement.description || "暂无成就介绍"}</p>
+          </div>
+          <dl className="achievement-detail-meta">
+            <div>
+              <dt>达成时间</dt>
+              <dd>{achievementTimeLabel(achievement.achievedAt)}</dd>
+            </div>
+            <div>
+              <dt>创建时间</dt>
+              <dd>{achievementTimeLabel(achievement.createdAt)}</dd>
+            </div>
+            <div>
+              <dt>当前状态</dt>
+              <dd>{achievement.status === "achieved" ? "已达成" : "待解锁"}</dd>
+            </div>
+            <div>
+              <dt>稀有度</dt>
+              <dd>{rarity.name}</dd>
+            </div>
+          </dl>
+          <div className="achievement-detail-foot">
+            <span>此页面仅供查看</span>
+            <button className="secondary" onClick={onClose}>
+              关闭
+            </button>
+          </div>
         </div>
-        <div className="achievement-rewards"><span className="achievement-rarity">{rarity.name}</span><span className="achievement-xp">+{achievement.experience} XP</span></div>
-        <div className="achievement-detail-section"><span>达成条件</span><p>{achievement.condition}</p></div>
-        <div className="achievement-detail-section"><span>成就介绍</span><p>{achievement.description || "暂无成就介绍"}</p></div>
-        <dl className="achievement-detail-meta">
-          <div><dt>达成时间</dt><dd>{achievementTimeLabel(achievement.achievedAt)}</dd></div>
-          <div><dt>创建时间</dt><dd>{achievementTimeLabel(achievement.createdAt)}</dd></div>
-          <div><dt>当前状态</dt><dd>{achievement.status === "achieved" ? "已达成" : "待解锁"}</dd></div>
-          <div><dt>稀有度</dt><dd>{rarity.name}</dd></div>
-        </dl>
-        <div className="achievement-detail-foot"><span>此页面仅供查看</span><button className="secondary" onClick={onClose}>关闭</button></div>
-      </div>
-    </section>
-  </div>;
+      </section>
+    </div>
+  );
 }
 
 function readImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { reject(new Error("仅支持 PNG、JPEG、WebP 或 GIF 图片")); return; }
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+      reject(new Error("仅支持 PNG、JPEG、WebP 或 GIF 图片"));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("无法读取图片"));
@@ -845,49 +2567,312 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [photoPicker, setPhotoPicker] = useState(false);
   const chooseFile = async (file: File | undefined, kind: "icon" | "image") => {
     if (!file) return;
     try {
       const value = await readImageFile(file);
       setError("");
-      if (kind === "icon") { setIconUpload(value); setIcon({ type: "upload", value }); }
-      else setImageUpload(value);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "图片读取失败"); }
+      if (kind === "icon") {
+        setIconUpload(value);
+        setIcon({ type: "upload", value });
+      } else setImageUpload(value);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "图片读取失败");
+    }
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
-    const saved = await onSave({ name: name.trim(), condition: condition.trim(), description: description.trim(), experience, icon: iconUpload ? { type: "upload", value: iconUpload } : icon, imagePath, status, achievedAt: status === "achieved" && achievedTime ? new Date(achievedTime).toISOString() : null, iconUpload, imageUpload });
+    const saved = await onSave({
+      name: name.trim(),
+      condition: condition.trim(),
+      description: description.trim(),
+      experience,
+      icon: iconUpload ? { type: "upload", value: iconUpload } : icon,
+      imagePath,
+      status,
+      achievedAt: status === "achieved" && achievedTime ? new Date(achievedTime).toISOString() : null,
+      iconUpload,
+      imageUpload,
+    });
     if (!saved) setSaving(false);
   };
   const iconPreview = iconUpload ? { type: "upload" as const, value: iconUpload } : icon;
   const imagePreview = imageUpload || (imagePath ? achievementAssetUrl(imagePath) : null);
-  const selectArchivedPhoto = (photo: Photo) => { setImagePath(photo.assetPath); setImageUpload(null); };
+  const selectArchivedPhoto = (photo: Photo) => {
+    setImagePath(photo.assetPath);
+    setImageUpload(null);
+  };
   const rarity = achievementRarityForExperience(experience);
-  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="drawer achievement-drawer" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">{achievement ? "编辑成就" : "新建成就"}</p><h2>{achievement?.name || "定义一个值得纪念的节点"}</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="form-body"><label className="field wide"><span>成就名称</span><input autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：第一次独自远行" /></label><label className="field wide"><span>达成条件</span><textarea required rows={3} maxLength={1000} value={condition} onChange={(event) => setCondition(event.target.value)} placeholder="什么情况下算达成？尽量写得清楚可判断" /></label><label className="field wide"><span>成就介绍</span><textarea rows={3} maxLength={3000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="记录它为什么重要、背后的故事或纪念意义" /></label><div className="field wide"><span>成就图标</span><div className="achievement-icon-picker">{achievementPresetIcons.map((preset) => <button type="button" key={preset} className={!iconUpload && icon.type === "preset" && icon.value === preset ? "active" : ""} onClick={() => { setIcon({ type: "preset", value: preset }); setIconUpload(null); }}>{preset}</button>)}<label className={cn("custom-icon-upload", icon.type === "upload" && "active")}><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "icon")} /><AchievementIcon achievement={achievement} preview={iconPreview} /><small>上传</small></label></div></div><label className="field"><span>经验值</span><input type="number" required min={1} max={10000} value={experience} onChange={(event) => setExperience(Number(event.target.value))} /><small className={cn("rarity-preview", `rarity-${rarity.id}`)}>当前稀有度：{rarity.name}</small></label><div className="field"><span>快速选择</span><div className="xp-presets">{[50, 100, 200, 300, 500, 1000].map((value) => <button type="button" key={value} className={experience === value ? "active" : ""} onClick={() => setExperience(value)}>{value}</button>)}</div></div><label className="field"><span>达成状态</span><select value={status} onChange={(event) => { const next = event.target.value as Achievement["status"]; setStatus(next); if (next === "achieved" && !achievedTime) setAchievedTime(toLocalDateTimeInput(new Date().toISOString())); }}><option value="locked">待解锁</option><option value="achieved">已达成</option></select></label><label className="field"><span>达成时间</span><input type="datetime-local" required={status === "achieved"} disabled={status !== "achieved"} value={achievedTime} onChange={(event) => setAchievedTime(event.target.value)} /><small>{status === "achieved" ? "可填写过去的实际达成时间" : "选择已达成后即可填写"}</small></label><div className="field wide"><span>展示图片（可选）</span>{photos.length > 0 && <div className="achievement-photo-library"><small>从图片档案选择</small><div>{photos.map((photo) => <button type="button" key={photo.id} className={imagePath === photo.assetPath && !imageUpload ? "active" : ""} title={photo.name} onClick={() => selectArchivedPhoto(photo)}><img src={photoAssetUrl(photo.assetPath, true)} alt="" /><span>{photo.name}</span></button>)}</div></div>}{imagePreview ? <div className="achievement-image-preview"><img src={imagePreview} alt="成就展示预览" /><button type="button" onClick={() => { setImageUpload(null); setImagePath(null); }}>移除图片</button></div> : <label className="achievement-image-upload"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} /><span>＋</span><strong>从本地上传纪念图片</strong><small>支持手机原图，较大图片上传时间会更久</small></label>}{imagePreview && <label className="replace-image"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} />从本地更换</label>}</div>{error && <p className="form-error wide">{error}</p>}</div><div className="drawer-foot"><div>{achievement && onDelete && <>{confirmDelete ? <span className="delete-confirm">确定删除？ <button type="button" onClick={() => void onDelete()}>确认</button><button type="button" onClick={() => setConfirmDelete(false)}>取消</button></span> : <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>删除成就</button>}</>}</div><div><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving || !name.trim() || !condition.trim() || (status === "achieved" && !achievedTime)}>{saving ? "保存中…" : "保存成就"}</button></div></div></form></div>;
+  return (
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+      <form className="drawer achievement-drawer" onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">{achievement ? "编辑成就" : "新建成就"}</p>
+            <h2>{achievement?.name || "定义一个值得纪念的节点"}</h2>
+          </div>
+          <button type="button" className="close" disabled={saving} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="form-body">
+          <label className="field wide">
+            <span>成就名称</span>
+            <input autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：第一次独自远行" />
+          </label>
+          <label className="field wide">
+            <span>达成条件</span>
+            <textarea required rows={3} maxLength={1000} value={condition} onChange={(event) => setCondition(event.target.value)} placeholder="什么情况下算达成？尽量写得清楚可判断" />
+          </label>
+          <label className="field wide">
+            <span>成就介绍</span>
+            <textarea rows={3} maxLength={3000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="记录它为什么重要、背后的故事或纪念意义" />
+          </label>
+          <div className="field wide">
+            <span>成就图标</span>
+            <div className="achievement-icon-picker">
+              {achievementPresetIcons.map((preset) => (
+                <button
+                  type="button"
+                  key={preset}
+                  className={!iconUpload && icon.type === "preset" && icon.value === preset ? "active" : ""}
+                  onClick={() => {
+                    setIcon({ type: "preset", value: preset });
+                    setIconUpload(null);
+                  }}
+                >
+                  {preset}
+                </button>
+              ))}
+              <label className={cn("custom-icon-upload", icon.type === "upload" && "active")}>
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "icon")} />
+                <AchievementIcon achievement={achievement} preview={iconPreview} />
+                <small>上传</small>
+              </label>
+            </div>
+          </div>
+          <label className="field">
+            <span>经验值</span>
+            <input type="number" required min={1} max={10000} value={experience} onChange={(event) => setExperience(Number(event.target.value))} />
+            <small className={cn("rarity-preview", `rarity-${rarity.id}`)}>当前稀有度：{rarity.name}</small>
+          </label>
+          <div className="field">
+            <span>快速选择</span>
+            <div className="xp-presets">
+              {[50, 100, 200, 300, 500, 1000].map((value) => (
+                <button type="button" key={value} className={experience === value ? "active" : ""} onClick={() => setExperience(value)}>
+                  {value}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="field">
+            <span>达成状态</span>
+            <select
+              value={status}
+              onChange={(event) => {
+                const next = event.target.value as Achievement["status"];
+                setStatus(next);
+                if (next === "achieved" && !achievedTime) setAchievedTime(toLocalDateTimeInput(new Date().toISOString()));
+              }}
+            >
+              <option value="locked">待解锁</option>
+              <option value="achieved">已达成</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>达成时间</span>
+            <input type="datetime-local" required={status === "achieved"} disabled={status !== "achieved"} value={achievedTime} onChange={(event) => setAchievedTime(event.target.value)} />
+            <small>{status === "achieved" ? "可填写过去的实际达成时间" : "选择已达成后即可填写"}</small>
+          </label>
+          <div className="field wide">
+            <span>展示图片（可选）</span>
+            {photos.length > 0 && (
+              <button type="button" className="secondary achievement-photo-picker-button" onClick={() => setPhotoPicker(true)}>
+                ▧ 从图片档案选择（{photos.length}）
+              </button>
+            )}
+            {imagePreview ? (
+              <div className="achievement-image-preview">
+                <img src={imagePreview} alt="成就展示预览" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageUpload(null);
+                    setImagePath(null);
+                  }}
+                >
+                  移除图片
+                </button>
+              </div>
+            ) : (
+              <label className="achievement-image-upload">
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} />
+                <span>＋</span>
+                <strong>从本地上传纪念图片</strong>
+                <small>支持手机原图，较大图片上传时间会更久</small>
+              </label>
+            )}
+            {imagePreview && (
+              <label className="replace-image">
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={(event) => void chooseFile(event.target.files?.[0], "image")} />
+                从本地更换
+              </label>
+            )}
+          </div>
+          {error && <p className="form-error wide">{error}</p>}
+        </div>
+        <div className="drawer-foot">
+          <div>
+            {achievement && onDelete && (
+              <>
+                {confirmDelete ? (
+                  <span className="delete-confirm">
+                    确定删除？{" "}
+                    <button type="button" onClick={() => void onDelete()}>
+                      确认
+                    </button>
+                    <button type="button" onClick={() => setConfirmDelete(false)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>
+                    删除成就
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <div>
+            <button type="button" className="secondary" disabled={saving} onClick={onClose}>
+              取消
+            </button>
+            <button className="primary" disabled={saving || !name.trim() || !condition.trim() || (status === "achieved" && !achievedTime)}>
+              {saving ? "保存中…" : "保存成就"}
+            </button>
+          </div>
+        </div>
+      </form>
+      {photoPicker && (
+        <AchievementPhotoPicker
+          photos={photos}
+          selectedPath={!imageUpload ? imagePath : null}
+          onClose={() => setPhotoPicker(false)}
+          onSelect={(photo) => {
+            selectArchivedPhoto(photo);
+            setPhotoPicker(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { photos: Photo[]; selectedPath: string | null; onClose: () => void; onSelect: (photo: Photo) => void }) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("全部");
+  const categories = [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const visible = photos.filter((photo) => (category === "全部" || photo.category === category) && (!query.trim() || `${photo.name} ${photo.category} ${photo.location}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  return (
+    <div className="overlay achievement-photo-picker-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="achievement-photo-picker" role="dialog" aria-modal="true">
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">PHOTO ARCHIVE</p>
+            <h2>选择成就展示图片</h2>
+          </div>
+          <button type="button" className="close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="achievement-photo-picker-tools">
+          <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、类别或地点" />
+          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option>全部</option>
+            {categories.map((item) => (
+              <option key={item}>{item}</option>
+            ))}
+          </select>
+        </div>
+        <div className="achievement-photo-picker-grid">
+          {visible.slice(0, 300).map((photo) => (
+            <button type="button" key={photo.id} className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
+              <img src={photoAssetUrl(photo.assetPath, true)} alt="" loading="lazy" />
+              <span>{photo.name}</span>
+              <small>{photo.category}</small>
+            </button>
+          ))}
+        </div>
+        {!visible.length && <p className="photo-picker-empty">没有匹配的图片</p>}
+        {visible.length > 300 && <small className="photo-picker-limit">结果较多，仅显示前 300 张，请继续搜索或筛选类别。</small>}
+      </section>
+    </div>
+  );
 }
 
 function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onOpenTasks: (id: string) => void }) {
-  return <div className="project-grid">{state.projects.map((project) => {
-    const tasks = state.tasks.filter((task) => task.projectId === project.id);
-    const progress = projectProgressFor(tasks, state.history, today);
-    return <article className="panel project-card" key={project.id}>
-      <div className="project-color" style={{ background: project.color }} />
-      <div className="project-card-head"><div><span className={cn("project-status", project.status)}>{project.status === "active" ? "进行中" : "已归档"}</span><h2>{project.name}</h2></div><button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>•••</button></div>
-      <p>{project.description || "暂无项目说明"}</p>
-      <div className="project-delivery-head">
-        <div><span>项目进度</span><strong>{progress.deliverableRate === null ? "持续型项目" : `${progress.deliverableRate}%`}</strong></div>
-        <small>{progress.deliverableTotal ? `${progress.deliverableCompleted} / ${progress.deliverableTotal} 项完成` : "暂无一次性任务"}</small>
-      </div>
-      <div className={cn("progress", progress.deliverableRate === null && "continuous")}><i style={{ width: `${progress.deliverableRate ?? 100}%`, background: project.color }} /></div>
-      {progress.recurringTasks > 0 && <div className="project-cycle-summary">
-        <span className="project-cycle-icon">↻</span>
-        <div><strong>周期执行 · 近 30 天</strong><small>{progress.recurringTasks} 个周期任务</small></div>
-        <div className="project-cycle-rate"><strong>{progress.recurringRate === null ? "—" : `${progress.recurringRate}%`}</strong><small>{progress.recurringExpected ? `${progress.recurringCompleted} / ${progress.recurringExpected} 次完成` : "窗口内暂无实例"}</small></div>
-      </div>}
-      <button className="project-link" onClick={() => onOpenTasks(project.id)}>查看项目任务 <span>→</span></button>
-    </article>;
-  })}<button className="new-project-card" onClick={() => onEdit("new")}><span>＋</span><strong>创建新项目</strong><small>为相关任务建立清晰边界</small></button></div>;
+  return (
+    <div className="project-grid">
+      {state.projects.map((project) => {
+        const tasks = state.tasks.filter((task) => task.projectId === project.id);
+        const progress = projectProgressFor(tasks, state.history, today);
+        return (
+          <article className="panel project-card" key={project.id}>
+            <div className="project-color" style={{ background: project.color }} />
+            <div className="project-card-head">
+              <div>
+                <span className={cn("project-status", project.status)}>{project.status === "active" ? "进行中" : "已归档"}</span>
+                <h2>{project.name}</h2>
+              </div>
+              <button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>
+                •••
+              </button>
+            </div>
+            <p>{project.description || "暂无项目说明"}</p>
+            <div className="project-delivery-head">
+              <div>
+                <span>项目进度</span>
+                <strong>{progress.deliverableRate === null ? "持续型项目" : `${progress.deliverableRate}%`}</strong>
+              </div>
+              <small>{progress.deliverableTotal ? `${progress.deliverableCompleted} / ${progress.deliverableTotal} 项完成` : "暂无一次性任务"}</small>
+            </div>
+            <div className={cn("progress", progress.deliverableRate === null && "continuous")}>
+              <i
+                style={{
+                  width: `${progress.deliverableRate ?? 100}%`,
+                  background: project.color,
+                }}
+              />
+            </div>
+            {progress.recurringTasks > 0 && (
+              <div className="project-cycle-summary">
+                <span className="project-cycle-icon">↻</span>
+                <div>
+                  <strong>周期执行 · 近 30 天</strong>
+                  <small>{progress.recurringTasks} 个周期任务</small>
+                </div>
+                <div className="project-cycle-rate">
+                  <strong>{progress.recurringRate === null ? "—" : `${progress.recurringRate}%`}</strong>
+                  <small>{progress.recurringExpected ? `${progress.recurringCompleted} / ${progress.recurringExpected} 次完成` : "窗口内暂无实例"}</small>
+                </div>
+              </div>
+            )}
+            <button className="project-link" onClick={() => onOpenTasks(project.id)}>
+              查看项目任务 <span>→</span>
+            </button>
+          </article>
+        );
+      })}
+      <button className="new-project-card" onClick={() => onEdit("new")}>
+        <span>＋</span>
+        <strong>创建新项目</strong>
+        <small>为相关任务建立清晰边界</small>
+      </button>
+    </div>
+  );
 }
 
 function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
@@ -897,91 +2882,393 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange,
   const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
   const [busy, setBusy] = useState<"backup" | "restore" | "diagnostics" | "lock" | null>(null);
   const [message, setMessage] = useState("");
-  const [lock, setLock] = useState<DayflowLockStatus>({ enabled: false, locked: false });
+  const [lock, setLock] = useState<DayflowLockStatus>({
+    enabled: false,
+    locked: false,
+  });
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const refreshDiagnostics = useCallback(() => {
-    void window.dayflowDesktop?.diagnostics().then(setDiagnostics).catch((error) => setMessage(error instanceof Error ? error.message : "无法读取诊断信息"));
+    void window.dayflowDesktop
+      ?.diagnostics()
+      .then(setDiagnostics)
+      .catch((error) => setMessage(error instanceof Error ? error.message : "无法读取诊断信息"));
   }, []);
   const refreshBackups = useCallback(() => {
-    void window.dayflowDesktop?.execute({ type: "maintenance.listBackups" }).then((response) => setBackups(response.result as DayflowBackupSummary[])).catch((error) => setMessage(error instanceof Error ? error.message : "无法读取备份列表"));
+    void window.dayflowDesktop
+      ?.execute({ type: "maintenance.listBackups" })
+      .then((response) => setBackups(response.result as DayflowBackupSummary[]))
+      .catch((error) => setMessage(error instanceof Error ? error.message : "无法读取备份列表"));
   }, []);
   const refreshLock = useCallback(() => {
-    void window.dayflowDesktop?.lockStatus().then((status) => { setLock(status); onLockStatusChange(status); }).catch((error) => setMessage(error instanceof Error ? error.message : "无法读取密码状态"));
+    void window.dayflowDesktop
+      ?.lockStatus()
+      .then((status) => {
+        setLock(status);
+        onLockStatusChange(status);
+      })
+      .catch((error) => setMessage(error instanceof Error ? error.message : "无法读取密码状态"));
   }, [onLockStatusChange]);
-  useEffect(() => { refreshDiagnostics(); refreshBackups(); refreshLock(); }, [refreshBackups, refreshDiagnostics, refreshLock]);
+  useEffect(() => {
+    refreshDiagnostics();
+    refreshBackups();
+    refreshLock();
+  }, [refreshBackups, refreshDiagnostics, refreshLock]);
   const openDirectory = async (kind: DayflowDirectoryKind) => {
-    try { await window.dayflowDesktop?.openDirectory(kind); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "无法打开目录"); }
+    try {
+      await window.dayflowDesktop?.openDirectory(kind);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "无法打开目录");
+    }
   };
   const createBackup = async () => {
-    setBusy("backup"); setMessage("");
-    try { const result = await onBackup(); setMessage(`完整备份已创建：${result.directory}`); refreshBackups(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "完整备份失败"); }
-    finally { setBusy(null); }
+    setBusy("backup");
+    setMessage("");
+    try {
+      const result = await onBackup();
+      setMessage(`完整备份已创建：${result.directory}`);
+      refreshBackups();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "完整备份失败");
+    } finally {
+      setBusy(null);
+    }
   };
   const restoreBackup = async (name: string) => {
-    setBusy("restore"); setMessage("");
+    setBusy("restore");
+    setMessage("");
     try {
       const result = await onRestore(name);
       setRestoreCandidate(null);
       setMessage(`恢复完成；恢复前数据已自动保存为 ${result.safetyBackup.name}`);
       refreshBackups();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "备份恢复失败，当前数据未被替换"); }
-    finally { setBusy(null); }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "备份恢复失败，当前数据未被替换");
+    } finally {
+      setBusy(null);
+    }
   };
   const exportDiagnostics = async () => {
-    setBusy("diagnostics"); setMessage("");
-    try { const result = await window.dayflowDesktop?.exportDiagnostics(); setMessage(result ? `诊断文件已导出：${result.path}` : "诊断导出不可用"); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "诊断导出失败"); }
-    finally { setBusy(null); }
+    setBusy("diagnostics");
+    setMessage("");
+    try {
+      const result = await window.dayflowDesktop?.exportDiagnostics();
+      setMessage(result ? `诊断文件已导出：${result.path}` : "诊断导出不可用");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "诊断导出失败");
+    } finally {
+      setBusy(null);
+    }
   };
-  const clearPasswordFields = () => { setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); };
+  const clearPasswordFields = () => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+  };
   const savePassword = async () => {
     setMessage("");
-    if (newPassword.length < 4) { setMessage("新密码至少需要 4 个字符"); return; }
-    if (newPassword !== confirmPassword) { setMessage("两次输入的新密码不一致"); return; }
+    if (newPassword.length < 4) {
+      setMessage("新密码至少需要 4 个字符");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMessage("两次输入的新密码不一致");
+      return;
+    }
     setBusy("lock");
     try {
-      const status = await window.dayflowDesktop?.setLockPassword({ ...(lock.enabled ? { currentPassword } : {}), newPassword });
+      const status = await window.dayflowDesktop?.setLockPassword({
+        ...(lock.enabled ? { currentPassword } : {}),
+        newPassword,
+      });
       if (!status) throw new Error("密码设置仅在独立窗口中可用");
-      setLock(status); onLockStatusChange(status); clearPasswordFields(); setMessage(lock.enabled ? "进入密码已更新" : "进入密码已启用，下次启动时生效");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "无法保存密码"); }
-    finally { setBusy(null); }
+      setLock(status);
+      onLockStatusChange(status);
+      clearPasswordFields();
+      setMessage(lock.enabled ? "进入密码已更新" : "进入密码已启用，下次启动时生效");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "无法保存密码");
+    } finally {
+      setBusy(null);
+    }
   };
   const disablePassword = async () => {
-    setMessage(""); setBusy("lock");
+    setMessage("");
+    setBusy("lock");
     try {
-      const status = await window.dayflowDesktop?.setLockPassword({ currentPassword, newPassword: null });
+      const status = await window.dayflowDesktop?.setLockPassword({
+        currentPassword,
+        newPassword: null,
+      });
       if (!status) throw new Error("密码设置仅在独立窗口中可用");
-      setLock(status); onLockStatusChange(status); clearPasswordFields(); setMessage("进入密码已关闭");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "无法关闭密码"); }
-    finally { setBusy(null); }
+      setLock(status);
+      onLockStatusChange(status);
+      clearPasswordFields();
+      setMessage("进入密码已关闭");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "无法关闭密码");
+    } finally {
+      setBusy(null);
+    }
   };
-  return <div className="settings-grid">
-    <h2 className="settings-section-title">外观与窗口</h2>
-    <section className="panel theme-settings-card"><div className="theme-settings-preview" style={{ background: state.settings.themeColor }}><span>D</span></div><div><p className="eyebrow">界面主题</p><h2>同步调整整个 Dayflow</h2><p>当前主题色 {state.settings.themeColor}。侧栏、按钮、强调元素、窗口底色和启动封面遮罩会一起变化。</p></div><button className="secondary" onClick={onOpenTheme}>调整主题颜色</button></section>
-    <section className="panel close-settings-card"><div><p className="eyebrow">窗口关闭方式</p><h2>点击关闭按钮时</h2><p>托盘模式会保持 Dayflow 在后台运行，可从系统托盘重新打开。</p></div><div className="close-behavior-options" role="radiogroup" aria-label="窗口关闭方式">{([
-      ["ask", "每次询问", "关闭时再选择"],
-      ["tray", "最小化到托盘", "隐藏窗口，保留运行"],
-      ["quit", "直接退出", "立即结束 Dayflow"],
-    ] as const).map(([value, label, description]) => <button type="button" role="radio" aria-checked={state.settings.closeBehavior === value} className={state.settings.closeBehavior === value ? "active" : ""} key={value} onClick={() => void onCloseBehavior(value)}><span><strong>{label}</strong><small>{description}</small></span><i /></button>)}</div></section>
+  return (
+    <div className="settings-grid">
+      <h2 className="settings-section-title">外观与窗口</h2>
+      <section className="panel theme-settings-card">
+        <div className="theme-settings-preview" style={{ background: state.settings.themeColor }}>
+          <span>D</span>
+        </div>
+        <div>
+          <p className="eyebrow">界面主题</p>
+          <h2>同步调整整个 Dayflow</h2>
+          <p>
+            当前主题色 {state.settings.themeColor}
+            。侧栏、按钮、强调元素、窗口底色和启动封面遮罩会一起变化。
+          </p>
+        </div>
+        <button className="secondary" onClick={onOpenTheme}>
+          调整主题颜色
+        </button>
+      </section>
+      <section className="panel close-settings-card">
+        <div>
+          <p className="eyebrow">窗口关闭方式</p>
+          <h2>点击关闭按钮时</h2>
+          <p>托盘模式会保持 Dayflow 在后台运行，可从系统托盘重新打开。</p>
+        </div>
+        <div className="close-behavior-options" role="radiogroup" aria-label="窗口关闭方式">
+          {(
+            [
+              ["ask", "每次询问", "关闭时再选择"],
+              ["tray", "最小化到托盘", "隐藏窗口，保留运行"],
+              ["quit", "直接退出", "立即结束 Dayflow"],
+            ] as const
+          ).map(([value, label, description]) => (
+            <button type="button" role="radio" aria-checked={state.settings.closeBehavior === value} className={state.settings.closeBehavior === value ? "active" : ""} key={value} onClick={() => void onCloseBehavior(value)}>
+              <span>
+                <strong>{label}</strong>
+                <small>{description}</small>
+              </span>
+              <i />
+            </button>
+          ))}
+        </div>
+      </section>
 
-    <h2 className="settings-section-title">隐私与数据</h2>
-    <section className="panel security-card"><div className="security-head"><div className="settings-icon">⌁</div><div><p className="eyebrow">进入保护</p><h2>{lock.enabled ? "已设置进入密码" : "当前无密码"}</h2><p>启用后，下次启动点击封面时需要验证。密码不会写入 YAML；此功能不加密本地数据文件。</p></div></div><div className="security-fields">{lock.enabled && <label className="field"><span>当前密码</span><input type="password" autoComplete="current-password" maxLength={128} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>}<label className="field"><span>{lock.enabled ? "新密码" : "设置密码"}</span><input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="至少 4 个字符" /></label><label className="field"><span>确认新密码</span><input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label></div><div className="settings-actions"><button className="primary" disabled={busy !== null || !newPassword || (lock.enabled && !currentPassword)} onClick={() => void savePassword()}>{busy === "lock" ? "正在保存…" : lock.enabled ? "更新密码" : "启用密码"}</button>{lock.enabled && <button className="secondary" disabled={busy !== null || !currentPassword} onClick={() => void disablePassword()}>关闭密码</button>}</div></section>
-    <section className="panel settings-card"><div className="settings-icon">✓</div><div><p className="eyebrow">数据状态</p><h2>{sqliteActive ? "SQLite 数据库连接正常" : "YAML 文件连接正常"}</h2><p>{sqliteActive ? "任务、项目、成就、设置和历史记录由本地事务数据库保存。" : "任务、项目、成就、设置和历史记录均由本地文件保存。"}</p></div><button className="secondary" onClick={onValidate}>立即校验</button></section>
-    <section className="panel settings-list"><h2>本地配置</h2><div><span>时区</span><strong>{state.settings.timezone}</strong></div><div><span>每周开始日</span><strong>星期一</strong></div><div><span>{sqliteActive ? "完整快照" : "滚动备份"}</span><strong>{sqliteActive ? "最多 5 份" : `每文件 ${state.settings.backupLimit} 份`}</strong></div><div><span>数据版本</span><code>{state.version}</code></div></section>
+      <h2 className="settings-section-title">隐私与数据</h2>
+      <section className="panel security-card">
+        <div className="security-head">
+          <div className="settings-icon">⌁</div>
+          <div>
+            <p className="eyebrow">进入保护</p>
+            <h2>{lock.enabled ? "已设置进入密码" : "当前无密码"}</h2>
+            <p>启用后，下次启动点击封面时需要验证。密码不会写入 YAML；此功能不加密本地数据文件。</p>
+          </div>
+        </div>
+        <div className="security-fields">
+          {lock.enabled && (
+            <label className="field">
+              <span>当前密码</span>
+              <input type="password" autoComplete="current-password" maxLength={128} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />
+            </label>
+          )}
+          <label className="field">
+            <span>{lock.enabled ? "新密码" : "设置密码"}</span>
+            <input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="至少 4 个字符" />
+          </label>
+          <label className="field">
+            <span>确认新密码</span>
+            <input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
+          </label>
+        </div>
+        <div className="settings-actions">
+          <button className="primary" disabled={busy !== null || !newPassword || (lock.enabled && !currentPassword)} onClick={() => void savePassword()}>
+            {busy === "lock" ? "正在保存…" : lock.enabled ? "更新密码" : "启用密码"}
+          </button>
+          {lock.enabled && (
+            <button className="secondary" disabled={busy !== null || !currentPassword} onClick={() => void disablePassword()}>
+              关闭密码
+            </button>
+          )}
+        </div>
+      </section>
+      <section className="panel settings-card">
+        <div className="settings-icon">✓</div>
+        <div>
+          <p className="eyebrow">数据状态</p>
+          <h2>{sqliteActive ? "SQLite 数据库连接正常" : "YAML 文件连接正常"}</h2>
+          <p>{sqliteActive ? "任务、项目、成就、设置和历史记录由本地事务数据库保存。" : "任务、项目、成就、设置和历史记录均由本地文件保存。"}</p>
+        </div>
+        <button className="secondary" onClick={onValidate}>
+          立即校验
+        </button>
+      </section>
+      <section className="panel settings-list">
+        <h2>本地配置</h2>
+        <div>
+          <span>时区</span>
+          <strong>{state.settings.timezone}</strong>
+        </div>
+        <div>
+          <span>每周开始日</span>
+          <strong>星期一</strong>
+        </div>
+        <div>
+          <span>{sqliteActive ? "完整快照" : "滚动备份"}</span>
+          <strong>{sqliteActive ? "最多 5 份" : `每文件 ${state.settings.backupLimit} 份`}</strong>
+        </div>
+        <div>
+          <span>数据版本</span>
+          <code>{state.version}</code>
+        </div>
+      </section>
 
-    <h2 className="settings-section-title">备份与维护</h2>
-    <section className="panel backup-card"><p className="eyebrow">完整快照 · 最多 5 份</p><h2>备份与恢复全部数据</h2><p>快照包含{sqliteActive ? "SQLite 数据库" : "五个 YAML 文件"}和上传资源；新增第 6 份时自动删除最早的一份。恢复前还会自动保存当前状态。</p><div className="settings-actions"><button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>{busy === "backup" ? "正在备份…" : "立即完整备份"}</button><button className="secondary" onClick={() => void openDirectory("backups")}>打开备份目录</button></div><div className="backup-list">{backups.length ? backups.map((backup) => <div className={cn("backup-row", !backup.valid && "invalid")} key={backup.name}><div><strong>{new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(backup.createdAt))}</strong><small>{backup.valid ? `数据版本 ${backup.version || "未知"}` : backup.reason || "快照无效"}</small></div>{restoreCandidate === backup.name ? <div className="restore-confirm"><span>将替换当前全部数据</span><button className="secondary" disabled={busy !== null} onClick={() => setRestoreCandidate(null)}>取消</button><button className="danger-button" disabled={busy !== null} onClick={() => void restoreBackup(backup.name)}>{busy === "restore" ? "正在恢复…" : "确认恢复"}</button></div> : <button className="text-button" disabled={!backup.valid || busy !== null} onClick={() => setRestoreCandidate(backup.name)}>恢复</button>}</div>) : <p className="backup-empty">还没有完整备份</p>}</div></section>
-    <section className="panel file-list"><h2>唯一数据源</h2>{(sqliteActive ? ["dayflow.sqlite3"] : ["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"]).map((file) => <div key={file}><span className="file-icon">{sqliteActive ? "DB" : "Y"}</span><div><strong>{file}</strong><small>data/{file}</small></div><span>有效</span></div>)}</section>
+      <h2 className="settings-section-title">备份与维护</h2>
+      <section className="panel backup-card">
+        <p className="eyebrow">完整快照 · 最多 5 份</p>
+        <h2>备份与恢复全部数据</h2>
+        <p>
+          快照包含{sqliteActive ? "SQLite 数据库" : "五个 YAML 文件"}
+          和上传资源；新增第 6 份时自动删除最早的一份。恢复前还会自动保存当前状态。
+        </p>
+        <div className="settings-actions">
+          <button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>
+            {busy === "backup" ? "正在备份…" : "立即完整备份"}
+          </button>
+          <button className="secondary" onClick={() => void openDirectory("backups")}>
+            打开备份目录
+          </button>
+        </div>
+        <div className="backup-list">
+          {backups.length ? (
+            backups.map((backup) => (
+              <div className={cn("backup-row", !backup.valid && "invalid")} key={backup.name}>
+                <div>
+                  <strong>
+                    {new Intl.DateTimeFormat("zh-CN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }).format(new Date(backup.createdAt))}
+                  </strong>
+                  <small>{backup.valid ? `数据版本 ${backup.version || "未知"}` : backup.reason || "快照无效"}</small>
+                </div>
+                {restoreCandidate === backup.name ? (
+                  <div className="restore-confirm">
+                    <span>将替换当前全部数据</span>
+                    <button className="secondary" disabled={busy !== null} onClick={() => setRestoreCandidate(null)}>
+                      取消
+                    </button>
+                    <button className="danger-button" disabled={busy !== null} onClick={() => void restoreBackup(backup.name)}>
+                      {busy === "restore" ? "正在恢复…" : "确认恢复"}
+                    </button>
+                  </div>
+                ) : (
+                  <button className="text-button" disabled={!backup.valid || busy !== null} onClick={() => setRestoreCandidate(backup.name)}>
+                    恢复
+                  </button>
+                )}
+              </div>
+            ))
+          ) : (
+            <p className="backup-empty">还没有完整备份</p>
+          )}
+        </div>
+      </section>
+      <section className="panel file-list">
+        <h2>唯一数据源</h2>
+        {(sqliteActive ? ["dayflow.sqlite3"] : ["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"]).map((file) => (
+          <div key={file}>
+            <span className="file-icon">{sqliteActive ? "DB" : "Y"}</span>
+            <div>
+              <strong>{file}</strong>
+              <small>data/{file}</small>
+            </div>
+            <span>有效</span>
+          </div>
+        ))}
+      </section>
 
-    <h2 className="settings-section-title">诊断与自动化</h2>
-    <section className="panel diagnostics-card"><div className="diagnostics-head"><div><p className="eyebrow">关于与诊断</p><h2>Dayflow {diagnostics?.appVersion || "…"}</h2></div><button className="icon-button" aria-label="刷新诊断" onClick={refreshDiagnostics}>↻</button></div>{diagnostics && <div className="diagnostics-list"><div><span>运行环境</span><strong>Electron {diagnostics.electronVersion} · {diagnostics.architecture}</strong></div><div><span>安装模式</span><strong>{diagnostics.packaged ? "Windows 安装版" : "开发模式"}</strong></div><div><span>数据后端</span><strong>{diagnostics.backendMode === "local" ? `本地 ${diagnostics.storageEngine.toUpperCase()}` : diagnostics.backendMode}</strong></div><div><span>配置来源</span><strong>{diagnostics.storageSource}</strong></div><div><span>壁纸方式</span><strong>{diagnostics.directWallpaperPlayback ? "源文件直读" : "不可用"}</strong></div><div><span>进入密码</span><strong>{diagnostics.appLockEnabled ? "已启用" : "未启用"}</strong></div><div><span>Wallpaper Engine</span><strong>{diagnostics.wallpaper.available ? "检测到可播放文件" : diagnostics.wallpaper.reason || "不可用"}</strong></div><div className="path-value"><span>数据目录</span><code title={diagnostics.dataDir}>{diagnostics.dataDir}</code></div>{diagnostics.storageEngine === "sqlite" && <div className="path-value"><span>数据库</span><code title={diagnostics.databasePath}>{diagnostics.databasePath}</code></div>}</div>}<div className="settings-actions"><button className="secondary" onClick={() => void openDirectory("data")}>数据目录</button><button className="secondary" onClick={() => void openDirectory("logs")}>日志目录</button><button className="secondary" disabled={busy !== null} onClick={() => void exportDiagnostics()}>{busy === "diagnostics" ? "正在导出…" : "导出诊断"}</button></div></section>
-    <section className="panel agent-card"><p className="eyebrow">AGENT READY</p><h2>让其他 Agent 安全维护任务</h2><p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。</p><code>npm run task -- list --today --json</code></section>
-    {message && <div className="settings-message" role="status">{message}</div>}
-  </div>;
+      <h2 className="settings-section-title">诊断与自动化</h2>
+      <section className="panel diagnostics-card">
+        <div className="diagnostics-head">
+          <div>
+            <p className="eyebrow">关于与诊断</p>
+            <h2>Dayflow {diagnostics?.appVersion || "…"}</h2>
+          </div>
+          <button className="icon-button" aria-label="刷新诊断" onClick={refreshDiagnostics}>
+            ↻
+          </button>
+        </div>
+        {diagnostics && (
+          <div className="diagnostics-list">
+            <div>
+              <span>运行环境</span>
+              <strong>
+                Electron {diagnostics.electronVersion} · {diagnostics.architecture}
+              </strong>
+            </div>
+            <div>
+              <span>安装模式</span>
+              <strong>{diagnostics.packaged ? "Windows 安装版" : "开发模式"}</strong>
+            </div>
+            <div>
+              <span>数据后端</span>
+              <strong>{diagnostics.backendMode === "local" ? `本地 ${diagnostics.storageEngine.toUpperCase()}` : diagnostics.backendMode}</strong>
+            </div>
+            <div>
+              <span>配置来源</span>
+              <strong>{diagnostics.storageSource}</strong>
+            </div>
+            <div>
+              <span>壁纸方式</span>
+              <strong>{diagnostics.directWallpaperPlayback ? "源文件直读" : "不可用"}</strong>
+            </div>
+            <div>
+              <span>进入密码</span>
+              <strong>{diagnostics.appLockEnabled ? "已启用" : "未启用"}</strong>
+            </div>
+            <div>
+              <span>Wallpaper Engine</span>
+              <strong>{diagnostics.wallpaper.available ? "检测到可播放文件" : diagnostics.wallpaper.reason || "不可用"}</strong>
+            </div>
+            <div className="path-value">
+              <span>数据目录</span>
+              <code title={diagnostics.dataDir}>{diagnostics.dataDir}</code>
+            </div>
+            {diagnostics.storageEngine === "sqlite" && (
+              <div className="path-value">
+                <span>数据库</span>
+                <code title={diagnostics.databasePath}>{diagnostics.databasePath}</code>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="settings-actions">
+          <button className="secondary" onClick={() => void openDirectory("data")}>
+            数据目录
+          </button>
+          <button className="secondary" onClick={() => void openDirectory("logs")}>
+            日志目录
+          </button>
+          <button className="secondary" disabled={busy !== null} onClick={() => void exportDiagnostics()}>
+            {busy === "diagnostics" ? "正在导出…" : "导出诊断"}
+          </button>
+        </div>
+      </section>
+      <section className="panel agent-card">
+        <p className="eyebrow">AGENT READY</p>
+        <h2>让其他 Agent 安全维护任务</h2>
+        <p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。</p>
+        <code>npm run task -- list --today --json</code>
+      </section>
+      {message && (
+        <div className="settings-message" role="status">
+          {message}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function CloseBehaviorDialog({ onDismiss }: { onDismiss: () => void }) {
@@ -995,14 +3282,81 @@ function CloseBehaviorDialog({ onDismiss }: { onDismiss: () => void }) {
     try {
       const bridge = window.dayflowDesktop;
       if (!bridge) throw new Error("关闭设置仅在 Dayflow 独立窗口中可用");
-      await bridge.respondToClose({ action: nextAction, remember: nextAction === "cancel" ? false : remember });
+      await bridge.respondToClose({
+        action: nextAction,
+        remember: nextAction === "cancel" ? false : remember,
+      });
       onDismiss();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法处理关闭操作");
       setSubmitting(false);
     }
   };
-  return <div className="overlay close-behavior-overlay" onMouseDown={(event) => event.target === event.currentTarget && !submitting && void resolve("cancel")}><form className="dialog close-behavior-dialog" role="dialog" aria-modal="true" aria-labelledby="close-behavior-title" onSubmit={(event) => { event.preventDefault(); void resolve(action); }}><div className="drawer-head"><div><p className="eyebrow">CLOSE DAYFLOW</p><h2 id="close-behavior-title">关闭 Dayflow</h2></div><button type="button" className="close" disabled={submitting} aria-label="取消关闭" onClick={() => void resolve("cancel")}>×</button></div><p className="close-behavior-intro">你希望隐藏窗口并继续在后台运行，还是直接退出应用？</p><div className="close-choice-list" role="radiogroup" aria-label="关闭方式"><label className={action === "tray" ? "active" : ""}><input type="radio" name="close-action" value="tray" checked={action === "tray"} disabled={submitting} onChange={() => setAction("tray")} /><span className="close-choice-icon">⌄</span><span><strong>最小化到托盘</strong><small>Dayflow 继续运行，可从系统托盘重新打开</small></span><i /></label><label className={action === "quit" ? "active" : ""}><input type="radio" name="close-action" value="quit" checked={action === "quit"} disabled={submitting} onChange={() => setAction("quit")} /><span className="close-choice-icon">×</span><span><strong>直接关闭</strong><small>结束 Dayflow，本次不在后台保留</small></span><i /></label></div><label className="close-remember"><input type="checkbox" checked={remember} disabled={submitting} onChange={(event) => setRemember(event.target.checked)} /><span><strong>不再询问</strong><small>以后自动执行本次选择，可随时在设置中更改</small></span></label>{error && <p className="close-behavior-error" role="alert">{error}</p>}<div className="dialog-foot"><button type="button" className="secondary" disabled={submitting} onClick={() => void resolve("cancel")}>取消</button><button className="primary" disabled={submitting}>{submitting ? "正在处理…" : action === "tray" ? "最小化到托盘" : "直接关闭"}</button></div></form></div>;
+  return (
+    <div className="overlay close-behavior-overlay" onMouseDown={(event) => event.target === event.currentTarget && !submitting && void resolve("cancel")}>
+      <form
+        className="dialog close-behavior-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="close-behavior-title"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void resolve(action);
+        }}
+      >
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">CLOSE DAYFLOW</p>
+            <h2 id="close-behavior-title">关闭 Dayflow</h2>
+          </div>
+          <button type="button" className="close" disabled={submitting} aria-label="取消关闭" onClick={() => void resolve("cancel")}>
+            ×
+          </button>
+        </div>
+        <p className="close-behavior-intro">你希望隐藏窗口并继续在后台运行，还是直接退出应用？</p>
+        <div className="close-choice-list" role="radiogroup" aria-label="关闭方式">
+          <label className={action === "tray" ? "active" : ""}>
+            <input type="radio" name="close-action" value="tray" checked={action === "tray"} disabled={submitting} onChange={() => setAction("tray")} />
+            <span className="close-choice-icon">⌄</span>
+            <span>
+              <strong>最小化到托盘</strong>
+              <small>Dayflow 继续运行，可从系统托盘重新打开</small>
+            </span>
+            <i />
+          </label>
+          <label className={action === "quit" ? "active" : ""}>
+            <input type="radio" name="close-action" value="quit" checked={action === "quit"} disabled={submitting} onChange={() => setAction("quit")} />
+            <span className="close-choice-icon">×</span>
+            <span>
+              <strong>直接关闭</strong>
+              <small>结束 Dayflow，本次不在后台保留</small>
+            </span>
+            <i />
+          </label>
+        </div>
+        <label className="close-remember">
+          <input type="checkbox" checked={remember} disabled={submitting} onChange={(event) => setRemember(event.target.checked)} />
+          <span>
+            <strong>不再询问</strong>
+            <small>以后自动执行本次选择，可随时在设置中更改</small>
+          </span>
+        </label>
+        {error && (
+          <p className="close-behavior-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-foot">
+          <button type="button" className="secondary" disabled={submitting} onClick={() => void resolve("cancel")}>
+            取消
+          </button>
+          <button className="primary" disabled={submitting}>
+            {submitting ? "正在处理…" : action === "tray" ? "最小化到托盘" : "直接关闭"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function AppUnlockDialog({ onClose, onUnlocked }: { onClose: () => void; onUnlocked: (status: DayflowLockStatus) => void }) {
@@ -1010,17 +3364,46 @@ function AppUnlockDialog({ onClose, onUnlocked }: { onClose: () => void; onUnloc
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submit = async (event: FormEvent) => {
-    event.preventDefault(); setSubmitting(true); setError("");
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
     try {
       const status = await window.dayflowDesktop?.unlock(password);
       if (!status) throw new Error("密码验证仅在独立窗口中可用");
       onUnlocked(status);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "密码验证失败");
-      setPassword(""); setSubmitting(false);
+      setPassword("");
+      setSubmitting(false);
     }
   };
-  return <div className="overlay unlock-overlay" onMouseDown={(event) => event.target === event.currentTarget && !submitting && onClose()}><form className="dialog unlock-dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-title" onSubmit={submit}><div className="unlock-mark">⌁</div><p className="eyebrow">DAYFLOW LOCKED</p><h2 id="unlock-title">输入密码进入 Dayflow</h2><p>这是本次启动的进入验证；通过后，本次运行期间不会再次询问。</p><label className="field"><span>进入密码</span><input autoFocus required type="password" autoComplete="current-password" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>{error && <p className="unlock-error" role="alert">{error}</p>}<div className="dialog-foot"><button type="button" className="secondary" disabled={submitting} onClick={onClose}>返回封面</button><button className="primary" disabled={submitting || !password}>{submitting ? "正在验证…" : "验证并进入"}</button></div></form></div>;
+  return (
+    <div className="overlay unlock-overlay" onMouseDown={(event) => event.target === event.currentTarget && !submitting && onClose()}>
+      <form className="dialog unlock-dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-title" onSubmit={submit}>
+        <div className="unlock-mark">⌁</div>
+        <p className="eyebrow">DAYFLOW LOCKED</p>
+        <h2 id="unlock-title">输入密码进入 Dayflow</h2>
+        <p>这是本次启动的进入验证；通过后，本次运行期间不会再次询问。</p>
+        <label className="field">
+          <span>进入密码</span>
+          <input autoFocus required type="password" autoComplete="current-password" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
+        </label>
+        {error && (
+          <p className="unlock-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-foot">
+          <button type="button" className="secondary" disabled={submitting} onClick={onClose}>
+            返回封面
+          </button>
+          <button className="primary" disabled={submitting || !password}>
+            {submitting ? "正在验证…" : "验证并进入"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function ThemeColorDialog({ color, onClose, onSelect }: { color: string; onClose: () => void; onSelect: (color: string) => Promise<boolean> }) {
@@ -1028,22 +3411,102 @@ function ThemeColorDialog({ color, onClose, onSelect }: { color: string; onClose
   const [saving, setSaving] = useState(false);
   const confirm = async (event: FormEvent) => {
     event.preventDefault();
-    if (draftColor.toLowerCase() === color.toLowerCase()) { onClose(); return; }
+    if (draftColor.toLowerCase() === color.toLowerCase()) {
+      onClose();
+      return;
+    }
     setSaving(true);
     if (!(await onSelect(draftColor))) setSaving(false);
   };
-  return <div className="overlay theme-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="dialog theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-title" onSubmit={(event) => void confirm(event)}><div className="drawer-head"><div><p className="eyebrow">DAYFLOW APPEARANCE</p><h2 id="theme-title">调整全局主题颜色</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><div className="theme-dialog-preview" style={{ "--preview-color": draftColor } as CSSProperties}><span>D</span><div><strong>Dayflow</strong><small>当前为预览，确定后应用</small></div></div><div className="theme-preset-grid">{themeColorPresets.map((preset) => <button type="button" key={preset} className={draftColor.toLowerCase() === preset ? "active" : ""} style={{ "--swatch": preset } as CSSProperties} disabled={saving} aria-label={`预览主题色 ${preset}`} onClick={() => setDraftColor(preset)}><i /><span>{preset === "#167d72" ? "默认" : preset}</span></button>)}</div><label className="theme-custom-picker"><div><strong>自定义颜色</strong><small>可在调色盘中自由选取，确定后才会应用</small></div><input type="color" value={draftColor} disabled={saving} onChange={(event) => setDraftColor(event.target.value)} /></label><p className="theme-dialog-note">项目自身的标识颜色保持独立，不会被全局主题覆盖。</p><div className="dialog-foot theme-dialog-foot"><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving}>{saving ? "正在应用…" : "确定"}</button></div></form></div>;
+  return (
+    <div className="overlay theme-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+      <form className="dialog theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-title" onSubmit={(event) => void confirm(event)}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">DAYFLOW APPEARANCE</p>
+            <h2 id="theme-title">调整全局主题颜色</h2>
+          </div>
+          <button type="button" className="close" disabled={saving} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="theme-dialog-preview" style={{ "--preview-color": draftColor } as CSSProperties}>
+          <span>D</span>
+          <div>
+            <strong>Dayflow</strong>
+            <small>当前为预览，确定后应用</small>
+          </div>
+        </div>
+        <div className="theme-preset-grid">
+          {themeColorPresets.map((preset) => (
+            <button type="button" key={preset} className={draftColor.toLowerCase() === preset ? "active" : ""} style={{ "--swatch": preset } as CSSProperties} disabled={saving} aria-label={`预览主题色 ${preset}`} onClick={() => setDraftColor(preset)}>
+              <i />
+              <span>{preset === "#167d72" ? "默认" : preset}</span>
+            </button>
+          ))}
+        </div>
+        <label className="theme-custom-picker">
+          <div>
+            <strong>自定义颜色</strong>
+            <small>可在调色盘中自由选取，确定后才会应用</small>
+          </div>
+          <input type="color" value={draftColor} disabled={saving} onChange={(event) => setDraftColor(event.target.value)} />
+        </label>
+        <p className="theme-dialog-note">项目自身的标识颜色保持独立，不会被全局主题覆盖。</p>
+        <div className="dialog-foot theme-dialog-foot">
+          <button type="button" className="secondary" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button className="primary" disabled={saving}>
+            {saving ? "正在应用…" : "确定"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function FirstRunGuide({ onComplete }: { onComplete: () => Promise<void> }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const finish = async () => {
-    setSaving(true); setError("");
-    try { await onComplete(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "无法保存首次启动状态"); setSaving(false); }
+    setSaving(true);
+    setError("");
+    try {
+      await onComplete();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法保存首次启动状态");
+      setSaving(false);
+    }
   };
-  return <div className="overlay first-run-overlay"><section className="dialog first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title"><div className="first-run-mark">D</div><p className="eyebrow">WELCOME TO DAYFLOW</p><h2 id="first-run-title">你的本地日程空间已准备好</h2><p>Dayflow 会把任务与设置保存在当前 Windows 用户的 AppData 目录。卸载应用不会删除这些数据。</p><div className="first-run-points"><div><strong>默认渐变封面</strong><span>无需 Wallpaper Engine 也能完整使用。</span></div><div><strong>动态壁纸可选</strong><span>切换后会记住选择，下次启动继续使用。</span></div><div><strong>随时完整备份</strong><span>前往“设置”可创建独立的数据快照。</span></div></div>{error && <p className="first-run-error">{error}</p>}<button className="primary" disabled={saving} onClick={() => void finish()}>{saving ? "正在保存…" : "开始使用 Dayflow"}</button></section></div>;
+  return (
+    <div className="overlay first-run-overlay">
+      <section className="dialog first-run-dialog" role="dialog" aria-modal="true" aria-labelledby="first-run-title">
+        <div className="first-run-mark">D</div>
+        <p className="eyebrow">WELCOME TO DAYFLOW</p>
+        <h2 id="first-run-title">你的本地日程空间已准备好</h2>
+        <p>Dayflow 会把任务与设置保存在当前 Windows 用户的 AppData 目录。卸载应用不会删除这些数据。</p>
+        <div className="first-run-points">
+          <div>
+            <strong>默认渐变封面</strong>
+            <span>无需 Wallpaper Engine 也能完整使用。</span>
+          </div>
+          <div>
+            <strong>动态壁纸可选</strong>
+            <span>切换后会记住选择，下次启动继续使用。</span>
+          </div>
+          <div>
+            <strong>随时完整备份</strong>
+            <span>前往“设置”可创建独立的数据快照。</span>
+          </div>
+        </div>
+        {error && <p className="first-run-error">{error}</p>}
+        <button className="primary" disabled={saving} onClick={() => void finish()}>
+          {saving ? "正在保存…" : "开始使用 Dayflow"}
+        </button>
+      </section>
+    </div>
+  );
 }
 
 function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date: string; onClose: () => void; onConfirm: (completionNote: string) => Promise<boolean> }) {
@@ -1054,54 +3517,330 @@ function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date
     setSaving(true);
     if (!(await onConfirm(completionNote.trim()))) setSaving(false);
   };
-  return <div className="overlay completion-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}><form className="dialog completion-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-title" onSubmit={submit}><div className="drawer-head"><div><p className="eyebrow">{task.recurrence ? `周期实例 · ${dateLabel(date)}` : "一次性任务"}</p><h2 id="completion-title">完成「{task.title}」</h2></div><button type="button" className="close" disabled={saving} onClick={onClose}>×</button></div><p className="completion-context">{task.recurrence ? "记录这次推进到了哪里，方便下一周期继续。" : "记录交付结果、结论或后续事项，之后查看任务时仍能看到。"}</p><label className="field"><span>完成说明（可选）</span><textarea autoFocus rows={5} maxLength={1000} value={completionNote} onChange={(event) => setCompletionNote(event.target.value)} placeholder={task.recurrence ? "例如：本阶段完成初稿，下一次继续补充数据…" : "例如：已交付最终文件，确认无需继续跟进…"} /><small>{completionNote.length}/1000</small></label><div className="dialog-foot"><button type="button" className="secondary" disabled={saving} onClick={onClose}>取消</button><button className="primary" disabled={saving}>{saving ? "正在保存…" : completionNote.trim() ? "保存说明并完成" : "直接完成"}</button></div></form></div>;
+  return (
+    <div className="overlay completion-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
+      <form className="dialog completion-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-title" onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">{task.recurrence ? `周期实例 · ${dateLabel(date)}` : "一次性任务"}</p>
+            <h2 id="completion-title">完成「{task.title}」</h2>
+          </div>
+          <button type="button" className="close" disabled={saving} onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <p className="completion-context">{task.recurrence ? "记录这次推进到了哪里，方便下一周期继续。" : "记录交付结果、结论或后续事项，之后查看任务时仍能看到。"}</p>
+        <label className="field">
+          <span>完成说明（可选）</span>
+          <textarea autoFocus rows={5} maxLength={1000} value={completionNote} onChange={(event) => setCompletionNote(event.target.value)} placeholder={task.recurrence ? "例如：本阶段完成初稿，下一次继续补充数据…" : "例如：已交付最终文件，确认无需继续跟进…"} />
+          <small>{completionNote.length}/1000</small>
+        </label>
+        <div className="dialog-foot">
+          <button type="button" className="secondary" disabled={saving} onClick={onClose}>
+            取消
+          </button>
+          <button className="primary" disabled={saving}>
+            {saving ? "正在保存…" : completionNote.trim() ? "保存说明并完成" : "直接完成"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function TaskEditor({ state, today, task, presetToday, onClose, onSave, onDelete, onArchive }: { state: AppState; today: string; task?: Task; presetToday?: boolean; onClose: () => void; onSave: (draft: TaskDraft) => void; onDelete?: () => void; onArchive?: () => void }) {
-  const [draft, setDraft] = useState<TaskDraft>(task ? { title: task.title, description: task.description, projectId: task.projectId, tags: task.tags, priority: task.priority, scheduledDate: task.scheduledDate, dueDate: task.dueDate, recurrence: task.recurrence } : defaultDraft(today, presetToday));
+  const [draft, setDraft] = useState<TaskDraft>(
+    task
+      ? {
+          title: task.title,
+          description: task.description,
+          projectId: task.projectId,
+          tags: task.tags,
+          priority: task.priority,
+          scheduledDate: task.scheduledDate,
+          dueDate: task.dueDate,
+          recurrence: task.recurrence,
+        }
+      : defaultDraft(today, presetToday),
+  );
   const [tagText, setTagText] = useState(draft.tags.join(", "));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const recurrence = draft.recurrence;
-  const setRule = (value: Partial<Recurrence>) => setDraft({ ...draft, recurrence: { type: "daily", interval: 1, startDate: today, endDate: null, weekdays: [], monthDay: null, missedPolicy: "merge", ...recurrence, ...value } });
+  const setRule = (value: Partial<Recurrence>) =>
+    setDraft({
+      ...draft,
+      recurrence: {
+        type: "daily",
+        interval: 1,
+        startDate: today,
+        endDate: null,
+        weekdays: [],
+        monthDay: null,
+        missedPolicy: "merge",
+        ...recurrence,
+        ...value,
+      },
+    });
   const setRecurrenceType = (type: Recurrence["type"]) => setRule({ type, missedPolicy: defaultMissedPolicyFor(type) });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onSave({
       ...draft,
-      tags: tagText.split(/[,，]/).map((item) => item.trim()).filter(Boolean),
+      tags: tagText
+        .split(/[,，]/)
+        .map((item) => item.trim())
+        .filter(Boolean),
       scheduledDate: draft.recurrence ? null : draft.scheduledDate,
-      recurrence: draft.recurrence ? { ...draft.recurrence, missedPolicy: missedPolicyFor(draft.recurrence) } : null,
+      recurrence: draft.recurrence
+        ? {
+            ...draft.recurrence,
+            missedPolicy: missedPolicyFor(draft.recurrence),
+          }
+        : null,
     });
   };
-  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <form className="drawer" onSubmit={submit}>
-      <div className="drawer-head"><div><p className="eyebrow">{task ? "编辑任务" : "新建任务"}</p><h2>{task ? task.title : "记录下一步行动"}</h2></div><button type="button" className="close" onClick={onClose}>×</button></div>
-      <div className="form-body">
-        <label className="field wide"><span>任务标题</span><input autoFocus required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="要完成什么？" /></label>
-        <label className="field wide"><span>说明</span><textarea rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="补充背景、完成标准或相关信息" /></label>
-        <label className="field"><span>项目</span><select value={draft.projectId || ""} onChange={(event) => setDraft({ ...draft, projectId: event.target.value || null })}><option value="">无项目</option>{state.projects.filter((item) => item.status === "active").map((project) => <option value={project.id} key={project.id}>{project.name}</option>)}</select></label>
-        <label className="field"><span>优先级</span><select value={draft.priority} onChange={(event) => setDraft({ ...draft, priority: event.target.value as Task["priority"] })}>{Object.entries(priorityLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-        <label className="field wide"><span>标签</span><input value={tagText} onChange={(event) => setTagText(event.target.value)} placeholder="用逗号分隔，例如：会议, 产品" /></label>
-        <div className="field wide"><span>安排方式</span><div className="segmented"><button type="button" className={!recurrence ? "active" : ""} onClick={() => setDraft({ ...draft, recurrence: null })}>单次任务</button><button type="button" className={recurrence ? "active" : ""} onClick={() => setRule({})}>周期任务</button></div></div>
-        {!recurrence ? <>
-          <label className="field"><span>计划日期</span><input type="date" value={draft.scheduledDate || ""} onChange={(event) => setDraft({ ...draft, scheduledDate: event.target.value || null })} /></label>
-          <label className="field"><span>截止日期</span><input type="date" value={draft.dueDate || ""} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value || null })} /></label>
-        </> : <>
-          <label className="field"><span>频率</span><select value={recurrence.type} onChange={(event) => setRecurrenceType(event.target.value as Recurrence["type"])}><option value="daily">每日</option><option value="weekly">每周</option><option value="monthly">每月</option></select></label>
-          <label className="field"><span>间隔</span><div className="interval"><span>每</span><input type="number" min={1} max={365} value={recurrence.interval} onChange={(event) => setRule({ interval: Number(event.target.value) })}/><span>{recurrence.type === "daily" ? "天" : recurrence.type === "weekly" ? "周" : "月"}</span></div></label>
-          {recurrence.type === "weekly" && <div className="field wide"><span>重复星期</span><div className="weekday-pills">{weekdays.map((day, index) => <button type="button" key={day} className={recurrence.weekdays.includes(index + 1) ? "active" : ""} onClick={() => setRule({ weekdays: recurrence.weekdays.includes(index + 1) ? recurrence.weekdays.filter((value) => value !== index + 1) : [...recurrence.weekdays, index + 1].sort() })}>{day}</button>)}</div></div>}
-          {recurrence.type === "monthly" && <label className="field wide"><span>每月日期</span><input type="number" min={1} max={31} value={recurrence.monthDay || 1} onChange={(event) => setRule({ monthDay: Number(event.target.value) })}/><small>短月份会自动使用该月最后一天</small></label>}
-          <label className="field"><span>开始日期</span><input type="date" value={recurrence.startDate} onChange={(event) => setRule({ startDate: event.target.value })} /></label>
-          <label className="field"><span>结束日期</span><input type="date" value={recurrence.endDate || ""} onChange={(event) => setRule({ endDate: event.target.value || null })} /></label>
-          <label className="field wide"><span>未完成后</span><select value={missedPolicyFor(recurrence)} onChange={(event) => setRule({ missedPolicy: event.target.value as Recurrence["missedPolicy"] })}><option value="carry">持续提醒</option><option value="merge">合并提醒</option><option value="on_date">仅当天提醒</option></select><small>{missedPolicyFor(recurrence) === "carry" ? "遗漏实例会留在“周期待补”，直到逐次完成或跳过。" : missedPolicyFor(recurrence) === "merge" ? "只处理最近一次遗漏，更早记录仍保留在周期统计中。" : "过期后不再出现在今日页面，但仍计入周期统计。"}</small></label>
-        </>}
-      </div>
-      <div className="drawer-foot"><div>{task && <>{confirmDelete ? <span className="delete-confirm">确定删除？ <button type="button" onClick={onDelete}>确认</button><button type="button" onClick={() => setConfirmDelete(false)}>取消</button></span> : <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>删除</button>}{onArchive && <button type="button" className="text-button" onClick={onArchive}>归档</button>}</>}</div><div><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={!draft.title.trim()}>保存任务</button></div></div>
-    </form>
-  </div>;
+  return (
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <form className="drawer" onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">{task ? "编辑任务" : "新建任务"}</p>
+            <h2>{task ? task.title : "记录下一步行动"}</h2>
+          </div>
+          <button type="button" className="close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <div className="form-body">
+          <label className="field wide">
+            <span>任务标题</span>
+            <input autoFocus required maxLength={160} value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="要完成什么？" />
+          </label>
+          <label className="field wide">
+            <span>说明</span>
+            <textarea rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="补充背景、完成标准或相关信息" />
+          </label>
+          <label className="field">
+            <span>项目</span>
+            <select value={draft.projectId || ""} onChange={(event) => setDraft({ ...draft, projectId: event.target.value || null })}>
+              <option value="">无项目</option>
+              {state.projects
+                .filter((item) => item.status === "active")
+                .map((project) => (
+                  <option value={project.id} key={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>优先级</span>
+            <select
+              value={draft.priority}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  priority: event.target.value as Task["priority"],
+                })
+              }
+            >
+              {Object.entries(priorityLabel).map(([value, label]) => (
+                <option value={value} key={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field wide">
+            <span>标签</span>
+            <input value={tagText} onChange={(event) => setTagText(event.target.value)} placeholder="用逗号分隔，例如：会议, 产品" />
+          </label>
+          <div className="field wide">
+            <span>安排方式</span>
+            <div className="segmented">
+              <button type="button" className={!recurrence ? "active" : ""} onClick={() => setDraft({ ...draft, recurrence: null })}>
+                单次任务
+              </button>
+              <button type="button" className={recurrence ? "active" : ""} onClick={() => setRule({})}>
+                周期任务
+              </button>
+            </div>
+          </div>
+          {!recurrence ? (
+            <>
+              <label className="field">
+                <span>计划日期</span>
+                <input
+                  type="date"
+                  value={draft.scheduledDate || ""}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      scheduledDate: event.target.value || null,
+                    })
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>截止日期</span>
+                <input type="date" value={draft.dueDate || ""} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value || null })} />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                <span>频率</span>
+                <select value={recurrence.type} onChange={(event) => setRecurrenceType(event.target.value as Recurrence["type"])}>
+                  <option value="daily">每日</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>间隔</span>
+                <div className="interval">
+                  <span>每</span>
+                  <input type="number" min={1} max={365} value={recurrence.interval} onChange={(event) => setRule({ interval: Number(event.target.value) })} />
+                  <span>{recurrence.type === "daily" ? "天" : recurrence.type === "weekly" ? "周" : "月"}</span>
+                </div>
+              </label>
+              {recurrence.type === "weekly" && (
+                <div className="field wide">
+                  <span>重复星期</span>
+                  <div className="weekday-pills">
+                    {weekdays.map((day, index) => (
+                      <button
+                        type="button"
+                        key={day}
+                        className={recurrence.weekdays.includes(index + 1) ? "active" : ""}
+                        onClick={() =>
+                          setRule({
+                            weekdays: recurrence.weekdays.includes(index + 1) ? recurrence.weekdays.filter((value) => value !== index + 1) : [...recurrence.weekdays, index + 1].sort(),
+                          })
+                        }
+                      >
+                        {day}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {recurrence.type === "monthly" && (
+                <label className="field wide">
+                  <span>每月日期</span>
+                  <input type="number" min={1} max={31} value={recurrence.monthDay || 1} onChange={(event) => setRule({ monthDay: Number(event.target.value) })} />
+                  <small>短月份会自动使用该月最后一天</small>
+                </label>
+              )}
+              <label className="field">
+                <span>开始日期</span>
+                <input type="date" value={recurrence.startDate} onChange={(event) => setRule({ startDate: event.target.value })} />
+              </label>
+              <label className="field">
+                <span>结束日期</span>
+                <input type="date" value={recurrence.endDate || ""} onChange={(event) => setRule({ endDate: event.target.value || null })} />
+              </label>
+              <label className="field wide">
+                <span>未完成后</span>
+                <select
+                  value={missedPolicyFor(recurrence)}
+                  onChange={(event) =>
+                    setRule({
+                      missedPolicy: event.target.value as Recurrence["missedPolicy"],
+                    })
+                  }
+                >
+                  <option value="carry">持续提醒</option>
+                  <option value="merge">合并提醒</option>
+                  <option value="on_date">仅当天提醒</option>
+                </select>
+                <small>{missedPolicyFor(recurrence) === "carry" ? "遗漏实例会留在“周期待补”，直到逐次完成或跳过。" : missedPolicyFor(recurrence) === "merge" ? "只处理最近一次遗漏，更早记录仍保留在周期统计中。" : "过期后不再出现在今日页面，但仍计入周期统计。"}</small>
+              </label>
+            </>
+          )}
+        </div>
+        <div className="drawer-foot">
+          <div>
+            {task && (
+              <>
+                {confirmDelete ? (
+                  <span className="delete-confirm">
+                    确定删除？{" "}
+                    <button type="button" onClick={onDelete}>
+                      确认
+                    </button>
+                    <button type="button" onClick={() => setConfirmDelete(false)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>
+                    删除
+                  </button>
+                )}
+                {onArchive && (
+                  <button type="button" className="text-button" onClick={onArchive}>
+                    归档
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          <div>
+            <button type="button" className="secondary" onClick={onClose}>
+              取消
+            </button>
+            <button className="primary" disabled={!draft.title.trim()}>
+              保存任务
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function ProjectEditor({ project, onClose, onSave }: { project?: Project; onClose: () => void; onSave: (value: Partial<Project> & Pick<Project, "name">) => void }) {
-  const [name, setName] = useState(project?.name || ""); const [description, setDescription] = useState(project?.description || ""); const [color, setColor] = useState(project?.color || "#167d72");
-  return <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form className="dialog" onSubmit={(event) => { event.preventDefault(); onSave({ name, description, color }); }}><div className="drawer-head"><div><p className="eyebrow">{project ? "编辑项目" : "新建项目"}</p><h2>{project?.name || "建立一个清晰边界"}</h2></div><button type="button" className="close" onClick={onClose}>×</button></div><label className="field"><span>项目名称</span><input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label><label className="field"><span>项目说明</span><textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} /></label><label className="field"><span>项目标识颜色</span><input type="color" value={color} onChange={(event) => setColor(event.target.value)} /></label><div className="dialog-foot"><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary">保存项目</button></div></form></div>;
+  const [name, setName] = useState(project?.name || "");
+  const [description, setDescription] = useState(project?.description || "");
+  const [color, setColor] = useState(project?.color || "#167d72");
+  return (
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <form
+        className="dialog"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave({ name, description, color });
+        }}
+      >
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">{project ? "编辑项目" : "新建项目"}</p>
+            <h2>{project?.name || "建立一个清晰边界"}</h2>
+          </div>
+          <button type="button" className="close" onClick={onClose}>
+            ×
+          </button>
+        </div>
+        <label className="field">
+          <span>项目名称</span>
+          <input autoFocus required value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>项目说明</span>
+          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>项目标识颜色</span>
+          <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
+        </label>
+        <div className="dialog-foot">
+          <button type="button" className="secondary" onClick={onClose}>
+            取消
+          </button>
+          <button className="primary">保存项目</button>
+        </div>
+      </form>
+    </div>
+  );
 }
