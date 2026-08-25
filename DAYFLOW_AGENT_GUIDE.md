@@ -2,6 +2,8 @@
 
 本文档供 AI Agent、自动化脚本和高级用户操作 Dayflow。它既适用于安装版，也适用于源码版。
 
+如果客户端已经连接 Dayflow MCP，优先按 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md) 使用语义工具；`dayflow_status` 等价于操作前校验，写入后仍须重新查询目标。MCP 和本指南的 CLI 使用同一活动数据源与冲突规则。
+
 ## 1. 不可违反的原则
 
 1. 唯一运行时业务数据源是 `%APPDATA%\Dayflow\data`；不要把聊天上下文、页面缓存、旧副本或项目根目录 `data/` 当作当前数据。

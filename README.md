@@ -2,7 +2,7 @@
 
 Dayflow 1.0 是一款 Windows 本地优先的日程、任务、周期计划、项目和个人成就管理工具。正式运行时由 Electron 主进程通过 IPC 直接管理本地 YAML 数据，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。首个正式版本的完整变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
 
-安装目录同时提供 [`AGENTS.md`](AGENTS.md) 和 [`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md)，供 AI Agent 或自动化工具自动识别安全流程、查询、创建和维护 Dayflow 数据。
+安装目录同时提供 [`AGENTS.md`](AGENTS.md)、[`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md) 和 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md)，供 AI Agent 或自动化工具通过命令行或 MCP 安全查询和维护 Dayflow 数据。
 
 ## 1. 系统要求
 
@@ -145,6 +145,8 @@ Dayflow-Agent.cmd complete --id task_xxx --note "已交付" --json
 ```
 
 任何 AI Agent 在写入前都必须先阅读 [`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md)，执行“校验 → 查询 → 一次最小修改 → 再校验 → 再查询”。不要依据聊天记忆猜测任务状态，也不要在用户未明确授权时恢复备份、批量修改或删除数据。
+
+安装版还提供 `Dayflow-MCP.cmd`。按照 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md) 注册后，Agent 可直接调用带 `version` 门禁的任务、周期、项目和成就工具；MCP 不开放任意 SQL 或硬删除。
 
 ## 11. 源码开发与打包
 

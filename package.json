@@ -26,6 +26,7 @@
     "desktop": "npm run build:ipc && electron desktop/main.cjs",
     "stop": "node scripts/stop-dayflow.mjs",
     "task": "tsx scripts/task-cli.ts",
+    "mcp": "tsx scripts/dayflow-mcp.ts",
     "db:dry-run": "tsx scripts/database-dry-run.ts",
     "db:migrate:check": "tsx scripts/database-migration.ts --json",
     "db:migrate:activate": "tsx scripts/database-migration.ts --activate --confirm --json",
@@ -34,10 +35,12 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.0.0",
     "sharp": "0.34.5"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.37.1",
+    "@modelcontextprotocol/client": "2.0.0",
     "@tailwindcss/postcss": "4.2.1",
     "@types/node": "22.19.19",
     "@types/react": "19.2.14",

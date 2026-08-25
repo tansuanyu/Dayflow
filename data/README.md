@@ -511,3 +511,5 @@ npm run db:migrate:check
 正式迁移必须由用户明确授权，并在 Dayflow 和其他写入进程关闭后按 `docs/database-migration-runbook.md` 操作。成功后 `npm run validate:data` 和 `npm run task -- ...` 会自动读取 `storage.json`，Agent 不得直接编辑 marker、直接执行 SQL 或继续修改旧 YAML。
 
 未来 Linux/Tailscale 模式中，Agent 和前端也只能调用语义化 API；不得通过共享文件夹或网络盘直接打开服务器 SQLite。详细边界见 `docs/linux-backend-evolution-plan.md`。
+
+当前可通过 Dayflow MCP 直接调用同一语义仓储；MCP 不开放任意 SQL，所有写入必须提交最近读取的 `version`。工具、配置和 Agent 操作流程见 `DAYFLOW_MCP_GUIDE.md`。Linux 正式迁移、Tailscale、验收和回滚步骤见 `docs/linux-server-migration-guide.md`。

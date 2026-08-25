@@ -29,10 +29,14 @@ extraFiles:
     to: RELEASE_NOTES.md
   - from: DAYFLOW_AGENT_GUIDE.md
     to: DAYFLOW_AGENT_GUIDE.md
+  - from: DAYFLOW_MCP_GUIDE.md
+    to: DAYFLOW_MCP_GUIDE.md
   - from: resources/AGENTS.installed.md
     to: AGENTS.md
   - from: resources/Dayflow-Agent.cmd
     to: Dayflow-Agent.cmd
+  - from: resources/Dayflow-MCP.cmd
+    to: Dayflow-MCP.cmd
 
 extraResources:
   - from: dist
@@ -43,6 +47,8 @@ extraResources:
     to: default-data
   - from: desktop/generated/task-cli.cjs
     to: agent/task-cli.cjs
+  - from: desktop/generated/dayflow-mcp.cjs
+    to: mcp/dayflow-mcp.cjs
   - from: dayflow-icon.ico
     to: dayflow-icon.ico
 

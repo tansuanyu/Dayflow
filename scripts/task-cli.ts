@@ -1,20 +1,5 @@
-import { access } from "node:fs/promises";
-import { createStore, resolveDefaultDataDir, ValidationError } from "../server/store";
-import { createSqliteStore } from "../server/database/store";
-import { resolveRuntimeStorage } from "../server/runtime-storage";
+import { openRuntimeDataStore } from "../server/runtime-store";
 import { recurrenceBacklogFor, taskNeedsAttentionOn, todayInTimezone } from "../shared/model";
-
-async function createTaskStore() {
-  const dataDir = resolveDefaultDataDir();
-  const runtime = await resolveRuntimeStorage({ dataDir });
-  if (runtime.engine !== "sqlite") return createStore({ dataDir, watchFiles: false });
-  try {
-    await access(runtime.databasePath);
-  } catch {
-    throw new ValidationError("SQLite 数据库尚未初始化，请先通过桌面端完成安全迁移");
-  }
-  return createSqliteStore({ databasePath: runtime.databasePath });
-}
 
 async function main() {
 const [, , command = "help", ...args] = process.argv;
@@ -35,7 +20,7 @@ const required = (key: string) => {
   return String(value);
 };
 
-const store = await createTaskStore();
+const { store } = await openRuntimeDataStore();
 const state = store.getState();
 
 try {
