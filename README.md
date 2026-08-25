@@ -1,6 +1,6 @@
-# Dayflow 1.0 使用与维护手册
+# Dayflow 1.1 使用与维护手册
 
-Dayflow 1.0 是一款 Windows 本地优先的日程、任务、周期计划、项目和个人成就管理工具。正式运行时由 Electron 主进程通过 IPC 直接管理本地 YAML 数据，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。首个正式版本的完整变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
+Dayflow 1.1 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库和媒体目录，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
 
 安装目录同时提供 [`AGENTS.md`](AGENTS.md)、[`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md) 和 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md)，供 AI Agent 或自动化工具通过命令行或 MCP 安全查询和维护 Dayflow 数据。
 
@@ -41,6 +41,7 @@ Dayflow 1.0 是一款 Windows 本地优先的日程、任务、周期计划、�
 - 项目：维护业务项目并查看一次性任务交付进度和周期执行率。
 - 周期统计：查看每日、每周和每月规则的完成情况。
 - 成就：维护个人成就、经验值、达成时间、图标和纪念图片。
+- 图片：单张或按目录归档原图，自动读取 EXIF 时间/GPS，按类别或离线地图浏览，并记录拍摄想法与后续感想。
 - 设置：调整 Dayflow 全局主题和窗口关闭方式、设置进入密码、校验数据、创建或恢复快照、打开数据目录、查看诊断信息。
 
 ## 4. 日期、计划与周期任务
@@ -63,7 +64,7 @@ Dayflow 1.0 是一款 Windows 本地优先的日程、任务、周期计划、�
 - Scene 与 Application 壁纸：不支持，自动退回默认渐变背景。
 - 未安装 Wallpaper Engine、配置读取失败或媒体解码失败：自动退回默认渐变背景，其他功能不受影响。
 
-上传的封面图片保存在 `%APPDATA%\Dayflow\data\uploads\cover`。成就原图保存在 `uploads\achievements`，列表缩略图缓存在 `cache\achievement-thumbnails`。
+上传的封面图片保存在 `%APPDATA%\Dayflow\data\uploads\cover`。成就原图保存在 `uploads\achievements`，照片原图保存在 `uploads\photos`；缩略图位于 `cache`，可随时重建。
 
 成就上传原图不会因生成缩略图而被改写。列表中的展示图会从原图中央裁剪为横向封面缩略图，竖向图片不会被旋转或拉伸；上传图标则单独裁剪为正方形。打开成就详情时仍读取完整原图。
 
@@ -81,28 +82,25 @@ Dayflow 1.0 是一款 Windows 本地优先的日程、任务、周期计划、�
 
 其中包含：
 
-| 文件 | 内容 |
+| 路径 | 内容 |
 | --- | --- |
-| `tasks.yaml` | 普通任务和周期任务定义 |
-| `projects.yaml` | 项目定义 |
-| `settings.yaml` | 时区、滚动备份和封面设置 |
-| `history.yaml` | 完成、跳过、恢复、归档等追加式历史事件 |
-| `achievements.yaml` | 成就定义和达成状态 |
-| `uploads/` | 用户上传的封面和成就原图 |
+| `storage.json` | 当前本地存储引擎标记 |
+| `dayflow.sqlite3` | 任务、项目、设置、历史、成就、照片元数据和感想 |
+| `uploads/` | 封面、成就与照片原图 |
 | `cache/` | 可重新生成的缩略图缓存 |
-| `backups/` | 每次 YAML 写入前生成的单文件滚动备份 |
+| `*.yaml` | SQLite 激活前的迁移来源和回退证据，不再作为当前写入目标 |
 
 Dayflow 不要求账户、云端数据库或联网服务。诊断文件包含版本、运行环境、目录位置、壁纸检测结果和最近运行日志，不包含任务正文；分享诊断文件前仍建议用户自行检查其中的本机路径。
 
-设置页可启用进入密码。密码凭据使用带随机盐的 scrypt 哈希保存在 `%APPDATA%\Dayflow\lock.json`，不会写入 YAML 或保存明文。它用于阻止他人在启动后直接点击封面进入界面，不会加密 `%APPDATA%\Dayflow\data`；能访问当前 Windows 账户文件的程序或用户仍可读取 YAML。
+设置页可启用进入密码。密码凭据使用带随机盐的 scrypt 哈希保存在 `%APPDATA%\Dayflow\lock.json`，不会写入业务数据库或保存明文。它用于阻止他人在启动后直接点击封面进入界面，不会加密 `%APPDATA%\Dayflow\data`；能访问当前 Windows 账户文件的程序或用户仍可读取数据库和原图。
 
 ## 8. 完整快照与恢复
 
-设置页的“完整快照”与 `data\backups` 中的单文件滚动备份是两套机制。
+设置页的“完整快照”是当前正式备份机制。
 
 - 完整快照位于 `%APPDATA%\Dayflow\backups`。
-- 每份包含五个 YAML 文件、上传资源和 `manifest.json`。
-- 缩略图缓存、单文件滚动备份不会被重复复制。
+- 每份包含一致性的 SQLite 数据库副本、上传资源和 `manifest.json`。
+- 缩略图缓存不会被重复复制。
 - 始终只保留最新 5 份；创建第 6 份时自动删除最早的一份。
 - 快照列表会先校验内容；损坏快照不能恢复。
 - 恢复前自动创建一份当前状态的安全快照。
@@ -126,7 +124,7 @@ Dayflow 不要求账户、云端数据库或联网服务。诊断文件包含版
 
 忘记进入密码时，先完全退出 Dayflow，再由当前 Windows 用户手动删除 `%APPDATA%\Dayflow\lock.json` 即可关闭进入验证；该操作不会删除任务数据。由于进入密码不是数据加密，不能把它当作多用户权限隔离或磁盘加密使用。
 
-启动失败时恢复页提供重新启动、打开日志、打开数据目录和退出。若 YAML 校验失败：
+启动失败时恢复页提供重新启动、打开日志、打开数据目录和退出。若数据库校验失败：
 
 1. 停止继续写入；
 2. 查看页面或 Agent 命令返回的具体错误；
@@ -146,7 +144,7 @@ Dayflow-Agent.cmd complete --id task_xxx --note "已交付" --json
 
 任何 AI Agent 在写入前都必须先阅读 [`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md)，执行“校验 → 查询 → 一次最小修改 → 再校验 → 再查询”。不要依据聊天记忆猜测任务状态，也不要在用户未明确授权时恢复备份、批量修改或删除数据。
 
-安装版还提供 `Dayflow-MCP.cmd`。按照 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md) 注册后，Agent 可直接调用带 `version` 门禁的任务、周期、项目和成就工具；MCP 不开放任意 SQL 或硬删除。
+安装版还提供 `Dayflow-MCP.cmd`。按照 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md) 注册后，Agent 可直接调用带 `version` 门禁的任务、周期、项目、成就和照片元数据工具；MCP 不开放任意 SQL 或硬删除。
 
 ## 11. 源码开发与打包
 
