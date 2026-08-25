@@ -4,7 +4,7 @@
 
 ## 1. 核心原则
 
-1. 安装版和完成迁移后的源码版以 `%APPDATA%\Dayflow\data` 中的 YAML 为唯一业务数据源；项目根目录 `data/` 只作为首次迁移源和本协议所在位置。页面缓存、聊天记录和 Agent 自己的记忆都不是数据源。命令行会自动选择当前活动数据目录，不要绕过命令凭路径猜测。
+1. 安装版和完成迁移后的源码版以 `%APPDATA%\Dayflow\data` 为唯一活动数据目录。正式数据库迁移前，目录中的 YAML 是唯一业务数据源；迁移后由 `storage.json` 指向同目录 SQLite，旧 YAML 仅作迁移来源和回退证据。项目根目录 `data/` 只作为首次迁移源和本协议位置。页面缓存、聊天记录和 Agent 自己的记忆都不是数据源。命令行会自动选择当前数据引擎，不要绕过命令凭路径猜测。
 2. 优先使用 `npm run task -- ... --json` 修改任务。只有命令不支持的字段或操作，才直接编辑 YAML。
 3. 每次操作前后都执行 `npm run validate:data`。
 4. 同一时刻只允许一个写入者。不要让页面、多个 Agent 或多个命令同时修改数据。
@@ -499,3 +499,15 @@ npm run task -- achievement-delete --id achievement_xxx --json
 `--achieved-at` 可省略；创建时提供该参数会直接将成就设为已达成，时间必须是 ISO 8601。页面中也可以选择达成状态并填写本地日期和时间；点击卡片的“标记达成”则自动使用当前时间。图片上传应通过成就页面完成。Agent 更新成就时仍须遵循“校验 → 查询 → 单次最小修改 → 再校验 → 再查询”的强制流程。删除成就不会自动删除图片文件，以避免误删仍被其他记录引用的素材。
 
 Agent 未经用户明确授权，不得自动执行备份恢复或批量删除。
+
+## 12. SQLite 迁移与远程后端边界
+
+迁移预检命令不会切换活动数据源：
+
+```powershell
+npm run db:migrate:check
+```
+
+正式迁移必须由用户明确授权，并在 Dayflow 和其他写入进程关闭后按 `docs/database-migration-runbook.md` 操作。成功后 `npm run validate:data` 和 `npm run task -- ...` 会自动读取 `storage.json`，Agent 不得直接编辑 marker、直接执行 SQL 或继续修改旧 YAML。
+
+未来 Linux/Tailscale 模式中，Agent 和前端也只能调用语义化 API；不得通过共享文件夹或网络盘直接打开服务器 SQLite。详细边界见 `docs/linux-backend-evolution-plan.md`。

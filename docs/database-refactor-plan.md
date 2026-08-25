@@ -6,7 +6,7 @@
 
 目标：把运行时唯一数据源从多份 YAML 文件迁移为本地 SQLite，同时保持现有界面、Agent CLI、周期任务语义和本地优先原则不变。
 
-当前进度：阶段 A、B 已完成；阶段 C 已完成显式开关下的首次安全迁移、SQLite 完整备份/恢复、Electron 数据服务与 Agent CLI 接入。活动数据源仍保持 YAML，待打包与真实数据迁移演练通过后再正式切换。
+当前进度：阶段 A、B 已完成；阶段 C 已完成首次安全迁移、SQLite 完整备份/恢复、Electron 数据服务与 Agent CLI 接入，并增加原子激活 marker 与迁移预检。活动数据源仍保持 YAML，待用户确认后按迁移手册正式切换。
 
 ## 1. 重构目标
 
@@ -127,6 +127,7 @@
 
 - 已更新首次运行初始化、完整备份和恢复；SQLite 仅通过 `DAYFLOW_STORAGE=sqlite` 显式启用，默认仍为 YAML。
 - 已接入 Electron 数据服务和 Agent CLI，并增加两端读取同一数据库的测试。
+- 已增加 `storage.json` 原子激活 marker、只读迁移预检和前端数据 transport 边界，为未来 Linux API 适配器留出空间。
 - 待补充诊断信息与损坏数据库恢复页。
 - 更新安装资源、Agent 指引、使用说明与数据目录说明。
 

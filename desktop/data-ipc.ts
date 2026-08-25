@@ -6,6 +6,8 @@ import { ConflictError, createStore, NotFoundError, validateDataDirectory, Valid
 import { openDayflowDatabase } from "../server/database/database";
 import { createSqliteStore, SqliteDataStore } from "../server/database/store";
 import { validateDatabaseState } from "../server/database/state";
+import { defaultSqliteDatabaseFilename, resolveRuntimeStorage } from "../server/runtime-storage";
+import { LocalMediaObjectStore } from "../server/media-store";
 
 const imageTypes = {
   "image/png": { extension: "png", contentType: "image/png" },
@@ -17,7 +19,7 @@ const maximumImageBytes = 64 * 1024 * 1024;
 const requiredDataFiles = ["tasks.yaml", "projects.yaml", "settings.yaml", "history.yaml", "achievements.yaml"];
 const backupNamePattern = /^Dayflow-backup-\d{8}-\d{6}(?:-\d{3})?(?:-\d+)?$/;
 const fullBackupLimit = 5;
-const sqliteDatabaseFilename = "dayflow.sqlite3";
+const sqliteDatabaseFilename = defaultSqliteDatabaseFilename;
 
 export type StorageMode = "yaml" | "sqlite";
 
@@ -188,14 +190,13 @@ async function pathExists(target: string) {
   }
 }
 
-async function initializeSqliteStore(dataDir: string, backupRoot: string | null) {
-  const databasePath = path.join(dataDir, sqliteDatabaseFilename);
+async function initializeSqliteStore(dataDir: string, backupRoot: string | null, databasePath: string) {
   if (await pathExists(databasePath)) return createSqliteStore({ databasePath });
   if (!backupRoot) throw new ValidationError("首次启用 SQLite 前必须配置完整备份目录");
 
   const yamlState = await validateDataDirectory(dataDir);
   await createFullBackup(dataDir, backupRoot, yamlState.version);
-  const temporaryPath = path.join(dataDir, `.migrating-${process.pid}-${Date.now()}-${sqliteDatabaseFilename}`);
+  const temporaryPath = path.join(path.dirname(databasePath), `.migrating-${process.pid}-${Date.now()}-${sqliteDatabaseFilename}`);
   try {
     const imported = await createSqliteStore({ databasePath: temporaryPath, importYamlDirectory: dataDir });
     imported.dispose();
@@ -255,16 +256,24 @@ export async function createDesktopDataService(options: {
   imageProcessor?: ImageProcessor;
   watchFiles?: boolean;
   storageMode?: StorageMode;
+  databasePath?: string;
 }) {
   const dataDir = path.resolve(options.dataDir);
   const backupRoot = options.backupRoot ? path.resolve(options.backupRoot) : null;
-  const storageMode = options.storageMode ?? "yaml";
-  const achievementUploadsDir = path.join(dataDir, "uploads", "achievements");
+  const runtimeStorage = await resolveRuntimeStorage({
+    dataDir,
+    environment: options.storageMode || options.databasePath ? {
+      ...process.env,
+      ...(options.storageMode ? { DAYFLOW_STORAGE: options.storageMode } : {}),
+      ...(options.databasePath ? { DAYFLOW_DATABASE_PATH: options.databasePath } : {}),
+    } : process.env,
+  });
+  const storageMode = runtimeStorage.engine;
   const achievementThumbnailDir = path.join(dataDir, "cache", "achievement-thumbnails");
-  const coverUploadsDir = path.join(dataDir, "uploads", "cover");
+  const mediaStore = new LocalMediaObjectStore(dataDir);
   type RuntimeStore = Awaited<ReturnType<typeof createStore>> | SqliteDataStore;
   let store: RuntimeStore = storageMode === "sqlite"
-    ? await initializeSqliteStore(dataDir, backupRoot)
+    ? await initializeSqliteStore(dataDir, backupRoot, runtimeStorage.databasePath)
     : await createStore({ dataDir, watchFiles: options.watchFiles ?? true });
   const listeners = new Set<(state: ReturnType<RuntimeStore["getState"]>) => void>();
   let unsubscribeFromStore = store.subscribe((state) => {
@@ -285,18 +294,18 @@ export async function createDesktopDataService(options: {
   async function saveAchievementAsset(dataUrl: unknown, kind: unknown) {
     if (kind !== "icon" && kind !== "image") throw new ValidationError("图片用途无效");
     const { type, content } = await decodeImageDataUrl(dataUrl, "缺少图片内容", "仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
-    await mkdir(achievementUploadsDir, { recursive: true });
     const filename = `${kind}-${randomUUID()}.${type.extension}`;
-    await writeFile(path.join(achievementUploadsDir, filename), content);
-    return { path: `uploads/achievements/${filename}` };
+    const objectKey = `uploads/achievements/${filename}`;
+    await mediaStore.put(objectKey, content);
+    return { path: objectKey };
   }
 
   async function saveCoverAsset(dataUrl: unknown) {
     const { type, content } = await decodeImageDataUrl(dataUrl, "缺少背景图片内容", "背景仅支持 PNG、JPEG、WebP 或 GIF 图片", options.imageProcessor);
-    await mkdir(coverUploadsDir, { recursive: true });
     const filename = `background-${randomUUID()}.${type.extension}`;
-    await writeFile(path.join(coverUploadsDir, filename), content);
-    return `uploads/cover/${filename}`;
+    const objectKey = `uploads/cover/${filename}`;
+    await mediaStore.put(objectKey, content);
+    return objectKey;
   }
 
   async function restoreSqliteBackup(snapshot: string, expectedVersion: string | undefined) {
@@ -306,12 +315,12 @@ export async function createDesktopDataService(options: {
     await validateSqliteSnapshot(snapshot);
 
     const safetyBackup = await createSqliteFullBackup(dataDir, backupRoot, store, expectedVersion);
-    const databasePath = path.join(dataDir, sqliteDatabaseFilename);
+    const databasePath = runtimeStorage.databasePath;
     const uploadsPath = path.join(dataDir, "uploads");
     const token = `${process.pid}-${Date.now()}`;
-    const stagedDatabase = path.join(dataDir, `.restoring-${token}-${sqliteDatabaseFilename}`);
+    const stagedDatabase = path.join(path.dirname(databasePath), `.restoring-${token}-${sqliteDatabaseFilename}`);
     const stagedUploads = path.join(dataDir, `.restoring-${token}-uploads`);
-    const rollbackDatabase = path.join(dataDir, `.rollback-${token}-${sqliteDatabaseFilename}`);
+    const rollbackDatabase = path.join(path.dirname(databasePath), `.rollback-${token}-${sqliteDatabaseFilename}`);
     const rollbackUploads = path.join(dataDir, `.rollback-${token}-uploads`);
     const snapshotUploads = path.join(snapshot, "uploads");
     const hasSnapshotUploads = (await stat(snapshotUploads).catch(() => null))?.isDirectory() ?? false;
@@ -416,28 +425,30 @@ export async function createDesktopDataService(options: {
     if (kind === "achievement") {
       if (!/^(icon|image)-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到图片");
       if (thumbnail) {
-        if (!options.imageProcessor) return { content: await readFile(path.join(achievementUploadsDir, filename)), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
+        if (!options.imageProcessor) return { content: await mediaStore.read(`uploads/achievements/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
         const thumbnailKind = filename.startsWith("icon-") ? "icon" : "cover";
         const thumbnailPath = path.join(achievementThumbnailDir, `${path.parse(filename).name}-crop-v3.jpg`);
         try {
           return { content: await readFile(thumbnailPath), contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          const original = await readFile(path.join(achievementUploadsDir, filename));
+          const original = await mediaStore.read(`uploads/achievements/${filename}`);
           const content = await options.imageProcessor.thumbnail(original, thumbnailKind);
           await mkdir(achievementThumbnailDir, { recursive: true });
           await writeFile(thumbnailPath, content);
           return { content, contentType: "image/jpeg", cacheControl: "private, max-age=86400" };
         }
       }
-      return { content: await readFile(path.join(achievementUploadsDir, filename)), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
+      return { content: await mediaStore.read(`uploads/achievements/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
     }
     if (!/^background-[a-f0-9-]+\.(png|jpg|webp|gif)$/.test(filename)) throw new NotFoundError("未找到背景图片");
-    return { content: await readFile(path.join(coverUploadsDir, filename)), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
+    return { content: await mediaStore.read(`uploads/cover/${filename}`), contentType: contentTypeForImage(filename), cacheControl: "private, max-age=3600" };
   }
 
   return {
     storageMode,
+    storageSource: runtimeStorage.source,
+    databasePath: runtimeStorage.databasePath,
     getState: () => store.getState(),
     execute,
     readAsset,

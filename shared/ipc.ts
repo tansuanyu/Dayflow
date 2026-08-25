@@ -24,6 +24,13 @@ export type DayflowDataCommand =
 
 export type DayflowDataResult = { result: unknown; state: AppState };
 
+/** Stable business-data boundary shared by Electron IPC today and a future HTTP client. */
+export type DayflowDataTransport = {
+  readState: () => Promise<AppState>;
+  execute: (command: DayflowDataCommand) => Promise<DayflowDataResult>;
+  onState: (listener: (state: AppState) => void) => () => void;
+};
+
 export type DayflowBackupSummary = {
   name: string;
   createdAt: string;
@@ -48,6 +55,10 @@ export type DayflowDiagnostics = {
   dataDir: string;
   logsDir: string;
   backupsDir: string;
+  backendMode: "local";
+  storageEngine: "yaml" | "sqlite";
+  storageSource: "default" | "marker" | "environment";
+  databasePath: string;
   directWallpaperPlayback: boolean;
   appLockEnabled: boolean;
   wallpaper: { available: boolean; sourceType: string; reason?: string };
@@ -55,11 +66,8 @@ export type DayflowDiagnostics = {
 
 export type DayflowDirectoryKind = "data" | "logs" | "backups" | "diagnostics";
 
-export type DayflowDesktopBridge = {
+export type DayflowDesktopBridge = DayflowDataTransport & {
   environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus } | null>;
-  readState: () => Promise<AppState>;
-  execute: (command: DayflowDataCommand) => Promise<DayflowDataResult>;
-  onState: (listener: (state: AppState) => void) => () => void;
   wallpaperSource: () => Promise<WallpaperFileSource | null>;
   wallpaperPlaybackStatus: (status: "ready" | "error") => void;
   lockStatus: () => Promise<DayflowLockStatus>;

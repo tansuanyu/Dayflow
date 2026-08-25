@@ -27,6 +27,8 @@
     "stop": "node scripts/stop-dayflow.mjs",
     "task": "tsx scripts/task-cli.ts",
     "db:dry-run": "tsx scripts/database-dry-run.ts",
+    "db:migrate:check": "tsx scripts/database-migration.ts --json",
+    "db:migrate:activate": "tsx scripts/database-migration.ts --activate --confirm --json",
     "validate:data": "tsx scripts/task-cli.ts validate --json",
     "test": "node --import tsx --test tests/*.test.ts",
     "lint": "eslint ."

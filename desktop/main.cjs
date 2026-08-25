@@ -432,6 +432,10 @@ function collectDiagnostics() {
     dataDir: activeDataDir,
     logsDir,
     backupsDir,
+    backendMode: "local",
+    storageEngine: dataService?.storageMode || "yaml",
+    storageSource: dataService?.storageSource || "default",
+    databasePath: dataService?.databasePath || path.join(activeDataDir, "dayflow.sqlite3"),
     directWallpaperPlayback: true,
     appLockEnabled: hasPassword(appLockPath),
     wallpaper,
@@ -633,7 +637,7 @@ else {
       dataDir,
       backupRoot: backupsDir,
       imageProcessor,
-      storageMode: process.env.DAYFLOW_STORAGE === "sqlite" ? "sqlite" : "yaml",
+      storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
     });
     await configureRendererProtocol();
     configureDataProtocol();

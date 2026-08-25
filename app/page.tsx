@@ -32,6 +32,7 @@ import {
 } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
+import { resolveDayflowDataTransport } from "./data-transport";
 
 type View = "today" | "tasks" | "calendar" | "cycles" | "achievements" | "projects" | "settings";
 type TaskDraft = Pick<Task, "title" | "description" | "projectId" | "tags" | "priority" | "scheduledDate" | "dueDate" | "recurrence">;
@@ -140,9 +141,9 @@ export default function Home() {
   const load = useCallback(async () => {
     const requestId = ++latestLoad.current;
     try {
-      const bridge = window.dayflowDesktop;
-      if (!bridge) throw new Error("请通过 Dayflow 独立窗口启动应用");
-      const nextState = await bridge.readState();
+      const transport = resolveDayflowDataTransport();
+      if (!transport) throw new Error("请通过 Dayflow 独立窗口启动应用");
+      const nextState = await transport.readState();
       if (requestId !== latestLoad.current) return;
       applyState(nextState);
     } catch (error) {
@@ -158,7 +159,7 @@ export default function Home() {
     const restoreView = setTimeout(() => setView(viewFromHash()), 0);
     const syncView = () => setView(viewFromHash());
     window.addEventListener("hashchange", syncView);
-    const unsubscribe = window.dayflowDesktop?.onState((nextState) => {
+    const unsubscribe = resolveDayflowDataTransport()?.onState((nextState) => {
       latestLoad.current += 1;
       applyState(nextState);
       setLoading(false);
@@ -201,13 +202,13 @@ export default function Home() {
   }, []);
 
   const executeData = async (command: DayflowDataCommand) => {
-    const bridge = window.dayflowDesktop;
-    if (!bridge) throw new Error("请通过 Dayflow 独立窗口启动应用");
+    const transport = resolveDayflowDataTransport();
+    if (!transport) throw new Error("请通过 Dayflow 独立窗口启动应用");
     const versioned = command.type === "validate" || command.type === "achievement.saveAsset"
       ? command
       : { ...command, version: state.version } as DayflowDataCommand;
     try {
-      const response = await bridge.execute(versioned);
+      const response = await transport.execute(versioned);
       applyState(response.state);
       return response.result;
     } catch (error) {
@@ -811,6 +812,7 @@ function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; 
 }
 
 function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
+  const sqliteActive = state.version.startsWith("db:");
   const [diagnostics, setDiagnostics] = useState<DayflowDiagnostics | null>(null);
   const [backups, setBackups] = useState<DayflowBackupSummary[]>([]);
   const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
@@ -889,16 +891,16 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange,
 
     <h2 className="settings-section-title">隐私与数据</h2>
     <section className="panel security-card"><div className="security-head"><div className="settings-icon">⌁</div><div><p className="eyebrow">进入保护</p><h2>{lock.enabled ? "已设置进入密码" : "当前无密码"}</h2><p>启用后，下次启动点击封面时需要验证。密码不会写入 YAML；此功能不加密本地数据文件。</p></div></div><div className="security-fields">{lock.enabled && <label className="field"><span>当前密码</span><input type="password" autoComplete="current-password" maxLength={128} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>}<label className="field"><span>{lock.enabled ? "新密码" : "设置密码"}</span><input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="至少 4 个字符" /></label><label className="field"><span>确认新密码</span><input type="password" autoComplete="new-password" minLength={4} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label></div><div className="settings-actions"><button className="primary" disabled={busy !== null || !newPassword || (lock.enabled && !currentPassword)} onClick={() => void savePassword()}>{busy === "lock" ? "正在保存…" : lock.enabled ? "更新密码" : "启用密码"}</button>{lock.enabled && <button className="secondary" disabled={busy !== null || !currentPassword} onClick={() => void disablePassword()}>关闭密码</button>}</div></section>
-    <section className="panel settings-card"><div className="settings-icon">✓</div><div><p className="eyebrow">数据状态</p><h2>YAML 文件连接正常</h2><p>任务、项目、成就、设置和历史记录均由本地文件保存。</p></div><button className="secondary" onClick={onValidate}>立即校验</button></section>
-    <section className="panel settings-list"><h2>本地配置</h2><div><span>时区</span><strong>{state.settings.timezone}</strong></div><div><span>每周开始日</span><strong>星期一</strong></div><div><span>滚动备份</span><strong>每文件 {state.settings.backupLimit} 份</strong></div><div><span>数据版本</span><code>{state.version}</code></div></section>
+    <section className="panel settings-card"><div className="settings-icon">✓</div><div><p className="eyebrow">数据状态</p><h2>{sqliteActive ? "SQLite 数据库连接正常" : "YAML 文件连接正常"}</h2><p>{sqliteActive ? "任务、项目、成就、设置和历史记录由本地事务数据库保存。" : "任务、项目、成就、设置和历史记录均由本地文件保存。"}</p></div><button className="secondary" onClick={onValidate}>立即校验</button></section>
+    <section className="panel settings-list"><h2>本地配置</h2><div><span>时区</span><strong>{state.settings.timezone}</strong></div><div><span>每周开始日</span><strong>星期一</strong></div><div><span>{sqliteActive ? "完整快照" : "滚动备份"}</span><strong>{sqliteActive ? "最多 5 份" : `每文件 ${state.settings.backupLimit} 份`}</strong></div><div><span>数据版本</span><code>{state.version}</code></div></section>
 
     <h2 className="settings-section-title">备份与维护</h2>
-    <section className="panel backup-card"><p className="eyebrow">完整快照 · 最多 5 份</p><h2>备份与恢复全部数据</h2><p>快照包含五个 YAML 文件和上传资源；新增第 6 份时自动删除最早的一份。恢复前还会自动保存当前状态。</p><div className="settings-actions"><button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>{busy === "backup" ? "正在备份…" : "立即完整备份"}</button><button className="secondary" onClick={() => void openDirectory("backups")}>打开备份目录</button></div><div className="backup-list">{backups.length ? backups.map((backup) => <div className={cn("backup-row", !backup.valid && "invalid")} key={backup.name}><div><strong>{new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(backup.createdAt))}</strong><small>{backup.valid ? `数据版本 ${backup.version || "未知"}` : backup.reason || "快照无效"}</small></div>{restoreCandidate === backup.name ? <div className="restore-confirm"><span>将替换当前全部数据</span><button className="secondary" disabled={busy !== null} onClick={() => setRestoreCandidate(null)}>取消</button><button className="danger-button" disabled={busy !== null} onClick={() => void restoreBackup(backup.name)}>{busy === "restore" ? "正在恢复…" : "确认恢复"}</button></div> : <button className="text-button" disabled={!backup.valid || busy !== null} onClick={() => setRestoreCandidate(backup.name)}>恢复</button>}</div>) : <p className="backup-empty">还没有完整备份</p>}</div></section>
-    <section className="panel file-list"><h2>唯一数据源</h2>{["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"].map((file) => <div key={file}><span className="file-icon">Y</span><div><strong>{file}</strong><small>data/{file}</small></div><span>有效</span></div>)}</section>
+    <section className="panel backup-card"><p className="eyebrow">完整快照 · 最多 5 份</p><h2>备份与恢复全部数据</h2><p>快照包含{sqliteActive ? "SQLite 数据库" : "五个 YAML 文件"}和上传资源；新增第 6 份时自动删除最早的一份。恢复前还会自动保存当前状态。</p><div className="settings-actions"><button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>{busy === "backup" ? "正在备份…" : "立即完整备份"}</button><button className="secondary" onClick={() => void openDirectory("backups")}>打开备份目录</button></div><div className="backup-list">{backups.length ? backups.map((backup) => <div className={cn("backup-row", !backup.valid && "invalid")} key={backup.name}><div><strong>{new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(backup.createdAt))}</strong><small>{backup.valid ? `数据版本 ${backup.version || "未知"}` : backup.reason || "快照无效"}</small></div>{restoreCandidate === backup.name ? <div className="restore-confirm"><span>将替换当前全部数据</span><button className="secondary" disabled={busy !== null} onClick={() => setRestoreCandidate(null)}>取消</button><button className="danger-button" disabled={busy !== null} onClick={() => void restoreBackup(backup.name)}>{busy === "restore" ? "正在恢复…" : "确认恢复"}</button></div> : <button className="text-button" disabled={!backup.valid || busy !== null} onClick={() => setRestoreCandidate(backup.name)}>恢复</button>}</div>) : <p className="backup-empty">还没有完整备份</p>}</div></section>
+    <section className="panel file-list"><h2>唯一数据源</h2>{(sqliteActive ? ["dayflow.sqlite3"] : ["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"]).map((file) => <div key={file}><span className="file-icon">{sqliteActive ? "DB" : "Y"}</span><div><strong>{file}</strong><small>data/{file}</small></div><span>有效</span></div>)}</section>
 
     <h2 className="settings-section-title">诊断与自动化</h2>
-    <section className="panel diagnostics-card"><div className="diagnostics-head"><div><p className="eyebrow">关于与诊断</p><h2>Dayflow {diagnostics?.appVersion || "…"}</h2></div><button className="icon-button" aria-label="刷新诊断" onClick={refreshDiagnostics}>↻</button></div>{diagnostics && <div className="diagnostics-list"><div><span>运行环境</span><strong>Electron {diagnostics.electronVersion} · {diagnostics.architecture}</strong></div><div><span>安装模式</span><strong>{diagnostics.packaged ? "Windows 安装版" : "开发模式"}</strong></div><div><span>壁纸方式</span><strong>{diagnostics.directWallpaperPlayback ? "源文件直读" : "不可用"}</strong></div><div><span>进入密码</span><strong>{diagnostics.appLockEnabled ? "已启用" : "未启用"}</strong></div><div><span>Wallpaper Engine</span><strong>{diagnostics.wallpaper.available ? "检测到可播放文件" : diagnostics.wallpaper.reason || "不可用"}</strong></div><div className="path-value"><span>数据目录</span><code title={diagnostics.dataDir}>{diagnostics.dataDir}</code></div></div>}<div className="settings-actions"><button className="secondary" onClick={() => void openDirectory("data")}>数据目录</button><button className="secondary" onClick={() => void openDirectory("logs")}>日志目录</button><button className="secondary" disabled={busy !== null} onClick={() => void exportDiagnostics()}>{busy === "diagnostics" ? "正在导出…" : "导出诊断"}</button></div></section>
-    <section className="panel agent-card"><p className="eyebrow">AGENT READY</p><h2>让其他 Agent 安全维护任务</h2><p>优先使用项目提供的命令接口；直接修改 YAML 后运行校验即可。</p><code>npm run task -- list --today --json</code></section>
+    <section className="panel diagnostics-card"><div className="diagnostics-head"><div><p className="eyebrow">关于与诊断</p><h2>Dayflow {diagnostics?.appVersion || "…"}</h2></div><button className="icon-button" aria-label="刷新诊断" onClick={refreshDiagnostics}>↻</button></div>{diagnostics && <div className="diagnostics-list"><div><span>运行环境</span><strong>Electron {diagnostics.electronVersion} · {diagnostics.architecture}</strong></div><div><span>安装模式</span><strong>{diagnostics.packaged ? "Windows 安装版" : "开发模式"}</strong></div><div><span>数据后端</span><strong>{diagnostics.backendMode === "local" ? `本地 ${diagnostics.storageEngine.toUpperCase()}` : diagnostics.backendMode}</strong></div><div><span>配置来源</span><strong>{diagnostics.storageSource}</strong></div><div><span>壁纸方式</span><strong>{diagnostics.directWallpaperPlayback ? "源文件直读" : "不可用"}</strong></div><div><span>进入密码</span><strong>{diagnostics.appLockEnabled ? "已启用" : "未启用"}</strong></div><div><span>Wallpaper Engine</span><strong>{diagnostics.wallpaper.available ? "检测到可播放文件" : diagnostics.wallpaper.reason || "不可用"}</strong></div><div className="path-value"><span>数据目录</span><code title={diagnostics.dataDir}>{diagnostics.dataDir}</code></div>{diagnostics.storageEngine === "sqlite" && <div className="path-value"><span>数据库</span><code title={diagnostics.databasePath}>{diagnostics.databasePath}</code></div>}</div>}<div className="settings-actions"><button className="secondary" onClick={() => void openDirectory("data")}>数据目录</button><button className="secondary" onClick={() => void openDirectory("logs")}>日志目录</button><button className="secondary" disabled={busy !== null} onClick={() => void exportDiagnostics()}>{busy === "diagnostics" ? "正在导出…" : "导出诊断"}</button></div></section>
+    <section className="panel agent-card"><p className="eyebrow">AGENT READY</p><h2>让其他 Agent 安全维护任务</h2><p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。</p><code>npm run task -- list --today --json</code></section>
     {message && <div className="settings-message" role="status">{message}</div>}
   </div>;
 }

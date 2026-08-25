@@ -1,18 +1,19 @@
 import { access } from "node:fs/promises";
-import path from "node:path";
 import { createStore, resolveDefaultDataDir, ValidationError } from "../server/store";
 import { createSqliteStore } from "../server/database/store";
+import { resolveRuntimeStorage } from "../server/runtime-storage";
 import { recurrenceBacklogFor, taskNeedsAttentionOn, todayInTimezone } from "../shared/model";
 
 async function createTaskStore() {
-  if (process.env.DAYFLOW_STORAGE !== "sqlite") return createStore({ watchFiles: false });
-  const databasePath = path.resolve(process.env.DAYFLOW_DATABASE_PATH || path.join(resolveDefaultDataDir(), "dayflow.sqlite3"));
+  const dataDir = resolveDefaultDataDir();
+  const runtime = await resolveRuntimeStorage({ dataDir });
+  if (runtime.engine !== "sqlite") return createStore({ dataDir, watchFiles: false });
   try {
-    await access(databasePath);
+    await access(runtime.databasePath);
   } catch {
     throw new ValidationError("SQLite 数据库尚未初始化，请先通过桌面端完成安全迁移");
   }
-  return createSqliteStore({ databasePath });
+  return createSqliteStore({ databasePath: runtime.databasePath });
 }
 
 async function main() {
