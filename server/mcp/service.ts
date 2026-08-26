@@ -130,6 +130,12 @@ export class DayflowMcpService {
     return { version: this.handle.store.getState().version, reflection };
   }
 
+  async updatePhotoReflection(input: { reflectionId: string; content: string; expectedVersion: string }) {
+    if (!(this.handle.store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要 SQLite 数据库");
+    const reflection = await this.handle.store.updatePhotoReflection(input.reflectionId, input.content, input.expectedVersion);
+    return { version: this.handle.store.getState().version, reflection };
+  }
+
   async createTask(input: TaskCreateInput) {
     const { expectedVersion, ...task } = input;
     const result = await this.handle.store.createTask(task, expectedVersion);

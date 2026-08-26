@@ -938,6 +938,17 @@ export default function Home() {
               "感想已记录",
             )
           }
+          onUpdateReflection={(reflectionId, content) =>
+            act(
+              () =>
+                executeData({
+                  type: "photo.updateReflection",
+                  reflectionId,
+                  content,
+                }),
+              "感想已更新",
+            )
+          }
           onDelete={() => act(() => executeData({ type: "photo.delete", id: photoViewer.id }).then(() => setPhotoViewer(null)), "图片及其感想已删除")}
         />
       )}
@@ -1735,6 +1746,8 @@ function CalendarView({ state, today, onEdit, onAction }: { state: AppState; tod
   };
   const tasksFor = (date: string) => state.tasks.filter((task) => taskAppearsOn(task, date, today));
   const selectedTasks = tasksFor(selectedDate);
+  const selectedScheduledTasks = selectedTasks.filter((task) => !task.recurrence);
+  const selectedRecurringTasks = selectedTasks.filter((task) => task.recurrence);
   return (
     <div className="calendar-layout">
       <section className="panel calendar">
@@ -1821,24 +1834,37 @@ function CalendarView({ state, today, onEdit, onAction }: { state: AppState; tod
         </div>
       </section>
       <aside className="panel day-agenda">
-        <div className="section-head">
+        <div className="section-head day-agenda-date">
           <div>
-            <p className="eyebrow">当日安排</p>
+            <p className="eyebrow">SELECTED DATE</p>
             <h2>{dateLabel(selectedDate)}</h2>
           </div>
           <span>{selectedTasks.length}</span>
         </div>
-        <div className="task-list">
-          {selectedTasks.map((task) => (
-            <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
-          ))}
-          {!selectedTasks.length && (
-            <div className="empty">
-              <span>☼</span>
-              <p>这一天没有安排</p>
-            </div>
-          )}
-        </div>
+        <section className="day-agenda-group">
+          <header>
+            <h3>当日安排</h3>
+            <span>{selectedScheduledTasks.length}</span>
+          </header>
+          <div className="task-list">
+            {selectedScheduledTasks.map((task) => (
+              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
+            ))}
+            {!selectedScheduledTasks.length && <p className="day-agenda-empty">这一天没有单次安排</p>}
+          </div>
+        </section>
+        <section className="day-agenda-group recurring">
+          <header>
+            <h3>周期任务</h3>
+            <span>{selectedRecurringTasks.length}</span>
+          </header>
+          <div className="task-list">
+            {selectedRecurringTasks.map((task) => (
+              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
+            ))}
+            {!selectedRecurringTasks.length && <p className="day-agenda-empty">这一天没有周期任务</p>}
+          </div>
+        </section>
       </aside>
     </div>
   );
@@ -2091,9 +2117,9 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
         <WindowedGrid
           items={visible}
           className="photo-grid"
-          minimumColumnWidth={215}
-          gap={15}
-          rowHeight={245}
+          minimumColumnWidth={235}
+          gap={18}
+          rowHeight={282}
           resetKey={category}
           getKey={(photo) => photo.id}
           renderItem={(photo) => <PhotoGridCard photo={photo} reflectionCount={reflectionCounts.get(photo.id) || 0} onOpen={onOpen} />}
@@ -2447,7 +2473,7 @@ function PhotoImportDialog({
   );
 }
 
-function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
+export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onUpdateReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onUpdateReflection: (reflectionId: string, content: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(photo.name);
   const [category, setCategory] = useState(photo.category);
@@ -2462,6 +2488,18 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
   const [adding, setAdding] = useState(false);
   const [content, setContent] = useState("");
   const [reflectedAt, setReflectedAt] = useState(toLocalDateTimeInput(new Date().toISOString()));
+  const [originalOpen, setOriginalOpen] = useState(false);
+  const [nameTooltip, setNameTooltip] = useState<{ x: number; y: number } | null>(null);
+  const [editingReflectionId, setEditingReflectionId] = useState<string | null>(null);
+  const [reflectionDraft, setReflectionDraft] = useState("");
+  useEffect(() => {
+    if (!originalOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOriginalOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [originalOpen]);
   const saveMetadata = async () => {
     if (
       await onUpdate({
@@ -2485,20 +2523,48 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
   const saveCaptureThought = async () => {
     if (await onUpdateCaptureThought(captureThought)) setEditingCapture(false);
   };
+  const editReflection = (reflection: PhotoReflection) => {
+    setEditingReflectionId(reflection.id);
+    setReflectionDraft(reflection.content);
+  };
+  const saveReflection = async () => {
+    if (!editingReflectionId || !reflectionDraft.trim()) return;
+    if (await onUpdateReflection(editingReflectionId, reflectionDraft.trim())) {
+      setEditingReflectionId(null);
+      setReflectionDraft("");
+    }
+  };
   return (
     <div className="overlay photo-detail-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="photo-detail" role="dialog" aria-modal="true" aria-labelledby={`photo-title-${photo.id}`}>
         <button className="close photo-detail-close" onClick={onClose}>
           ×
         </button>
-        <div className="photo-detail-image">
+        <button className="photo-detail-image" type="button" onClick={() => setOriginalOpen(true)} aria-label="打开原图预览">
           <img src={photoAssetUrl(photo.assetPath)} alt={photo.name} />
-        </div>
+          <span>点击查看原图</span>
+        </button>
         <div className="photo-detail-body">
           <div className="photo-detail-heading">
-            <div>
+            <div className="photo-detail-title-copy">
               <span>{photo.category}</span>
-              <h2 id={`photo-title-${photo.id}`}>{photo.name}</h2>
+              <h2
+                id={`photo-title-${photo.id}`}
+                tabIndex={0}
+                onMouseMove={(event) => {
+                  if (event.currentTarget.scrollWidth > event.currentTarget.clientWidth) setNameTooltip({ x: event.clientX + 14, y: event.clientY + 16 });
+                }}
+                onMouseLeave={() => setNameTooltip(null)}
+                onBlur={() => setNameTooltip(null)}
+                onFocus={(event) => {
+                  if (event.currentTarget.scrollWidth > event.currentTarget.clientWidth) {
+                    const bounds = event.currentTarget.getBoundingClientRect();
+                    setNameTooltip({ x: bounds.left + 12, y: bounds.bottom + 8 });
+                  }
+                }}
+              >
+                {photo.name}
+              </h2>
               <p>
                 {photoTimeLabel(photo.capturedAt)}
                 {photo.location ? ` · ${photo.location}` : ""}
@@ -2513,6 +2579,7 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
               {editing ? "取消编辑" : "编辑信息"}
             </button>
           </div>
+          {nameTooltip && <div className="photo-name-tooltip" style={{ left: nameTooltip.x, top: nameTooltip.y }}>{photo.name}</div>}
           {editing && (
             <div className="photo-metadata-form">
               <label className="field">
@@ -2606,9 +2673,20 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
               .map((reflection) => (
                 <article key={reflection.id}>
                   <i />
-                  <div>
-                    <span>{photoTimeLabel(reflection.reflectedAt)}</span>
-                    <p>{reflection.content}</p>
+                  <div className="photo-timeline-entry">
+                    <header>
+                      <span>{photoTimeLabel(reflection.reflectedAt)}</span>
+                      {editingReflectionId !== reflection.id && <button className="text-button" onClick={() => editReflection(reflection)}>编辑</button>}
+                    </header>
+                    {editingReflectionId === reflection.id ? (
+                      <div className="photo-reflection-edit">
+                        <textarea autoFocus rows={4} maxLength={4000} value={reflectionDraft} onChange={(event) => setReflectionDraft(event.target.value)} />
+                        <div>
+                          <button className="secondary" onClick={() => setEditingReflectionId(null)}>取消</button>
+                          <button className="primary" disabled={!reflectionDraft.trim()} onClick={() => void saveReflection()}>保存</button>
+                        </div>
+                      </div>
+                    ) : <p>{reflection.content}</p>}
                   </div>
                 </article>
               ))}
@@ -2627,6 +2705,12 @@ function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureTh
           </div>
         </div>
       </section>
+      {originalOpen && (
+        <div className="photo-original-overlay" role="dialog" aria-modal="true" aria-label={`${photo.name} 原图`} onMouseDown={(event) => event.target === event.currentTarget && setOriginalOpen(false)}>
+          <button className="close photo-original-close" onClick={() => setOriginalOpen(false)}>×</button>
+          <img src={photoAssetUrl(photo.assetPath)} alt={photo.name} />
+        </div>
+      )}
     </div>
   );
 }

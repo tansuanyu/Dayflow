@@ -317,10 +317,17 @@ export function createDayflowMcpServer(options: {
 
   server.registerTool("dayflow_add_photo_reflection", {
     title: "追加 Dayflow 照片感想",
-    description: "向照片时间线追加一条感想；已有记录不可删除或改写。",
+    description: "向照片时间线追加一条感想；编辑已有文字请使用 dayflow_update_photo_reflection。",
     inputSchema: z.object({ expected_version: versionSchema, photo_id: z.string().min(3), content: z.string().trim().min(1).max(4000), reflected_at: dateTimeSchema.optional() }),
     annotations: writeAnnotations,
   }, (input) => runTool(async () => (await service()).addPhotoReflection({ photoId: input.photo_id, content: input.content, reflectedAt: input.reflected_at, expectedVersion: input.expected_version })));
+
+  server.registerTool("dayflow_update_photo_reflection", {
+    title: "编辑 Dayflow 照片感想",
+    description: "修改一条已有照片感想的文本并更新时间；不删除或重排时间线。",
+    inputSchema: z.object({ expected_version: versionSchema, reflection_id: z.string().min(3), content: z.string().max(4000) }),
+    annotations: writeAnnotations,
+  }, (input) => runTool(async () => (await service()).updatePhotoReflection({ reflectionId: input.reflection_id, content: input.content, expectedVersion: input.expected_version })));
 
   return server;
 }

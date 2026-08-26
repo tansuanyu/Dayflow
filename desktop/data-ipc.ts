@@ -589,6 +589,11 @@ export async function createDesktopDataService(options: {
         result = await store.addPhotoReflection(command.photoId, command.content, command.reflectedAt, version);
         break;
       }
+      case "photo.updateReflection": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.updatePhotoReflection(command.reflectionId, command.content, version);
+        break;
+      }
       case "photo.updateCaptureThought": {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
         result = await store.updateCaptureThought(command.photoId, command.content, version);

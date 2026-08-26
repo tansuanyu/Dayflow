@@ -157,9 +157,17 @@ test("SQLite 图片档案创建默认拍摄感想并可追加时间线", async (
     const capture = state.photoReflections.find((item) => item.photoId === photo.id);
     assert.equal(capture?.kind, "capture");
     assert.equal(capture?.content, "");
-    await fixture.store.addPhotoReflection(photo.id, "多年后再看，仍然记得海风。", "2026-08-25T10:00:00.000Z", state.version);
+    const laterReflection = await fixture.store.addPhotoReflection(photo.id, "多年后再看，仍然记得海风。", "2026-08-25T10:00:00.000Z", state.version);
     state = fixture.store.getState();
     assert.equal(state.photoReflections.filter((item) => item.photoId === photo.id).length, 2);
+    const reflectionCreatedAt = laterReflection.createdAt;
+    await fixture.store.updatePhotoReflection(laterReflection.id, "重新整理后，仍然记得那天的海风。", state.version);
+    state = fixture.store.getState();
+    const editedReflection = state.photoReflections.find((item) => item.id === laterReflection.id)!;
+    assert.equal(editedReflection.content, "重新整理后，仍然记得那天的海风。");
+    assert.equal(editedReflection.createdAt, reflectionCreatedAt);
+    assert.notEqual(editedReflection.updatedAt, laterReflection.updatedAt);
+    await assert.rejects(() => fixture.store.updatePhotoReflection(laterReflection.id, "", state.version), ValidationError);
     await fixture.store.updatePhoto(photo.id, { name: "西贡的海", category: "旧日旅行" }, state.version);
     state = fixture.store.getState();
     assert.equal(state.photos.find((item) => item.id === photo.id)?.name, "西贡的海");

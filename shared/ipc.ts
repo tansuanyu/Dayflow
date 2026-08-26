@@ -22,6 +22,7 @@ export type DayflowDataCommand =
   | { type: "photo.import"; dataUrl: string; input: Pick<Photo, "name" | "category" | "capturedAt" | "location"> & Partial<Pick<Photo, "latitude" | "longitude">> & { captureThought?: string }; version?: string }
   | { type: "photo.update"; id: string; input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>; version?: string }
   | { type: "photo.addReflection"; photoId: string; content: string; reflectedAt?: string; version?: string }
+  | { type: "photo.updateReflection"; reflectionId: string; content: string; version?: string }
   | { type: "photo.updateCaptureThought"; photoId: string; content: string; version?: string }
   | { type: "photo.delete"; id: string; version?: string }
   | { type: "photo.batchScan"; directory: string; category: string; version?: string }

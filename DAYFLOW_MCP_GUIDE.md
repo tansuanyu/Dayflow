@@ -109,8 +109,9 @@ dayflow_get_task({ id: "task_xxx" })
 | `dayflow_change_achievement_state` | 写 | 达成或恢复成就 |
 | `dayflow_update_photo` | 写 | 更新图片名称、类别、时间或地点 |
 | `dayflow_add_photo_reflection` | 写 | 向图片时间线追加感想 |
+| `dayflow_update_photo_reflection` | 写 | 编辑已有图片感想文字 |
 
-图片二进制导入仍只通过 Dayflow 页面完成。MCP 不接收 Base64 或本地文件路径，也不删除、覆盖原图；Agent 可以在图片已经归档后补充元数据和追加感想。
+图片二进制导入仍只通过 Dayflow 页面完成。MCP 不接收 Base64 或本地文件路径，也不删除、覆盖原图；Agent 可以在图片已经归档后补充元数据、追加感想或编辑已有感想文字。
 
 ## 6. 与未来 Linux 服务的衔接
 

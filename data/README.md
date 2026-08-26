@@ -506,7 +506,7 @@ Agent 未经用户明确授权，不得自动执行备份恢复或批量删除�
 图片档案只在 SQLite 模式提供。原图保存在活动数据目录的 `uploads/photos/`，数据库表 `photos` 保存名称、类别、安全相对 object key、SHA-256、格式、字节数、像素尺寸、拍摄时间、地点、经纬度、元数据来源以及创建/更新时间；`photo_reflections` 保存感想时间线；`photo_import_jobs` 与 `photo_import_items` 保存可暂停和续传的目录导入进度。
 
 - 每张图片创建时必须同时创建一条 `kind = capture` 的“拍摄时的想法”，内容允许为空，但记录不可省略。
-- `kind = capture` 的内容可由用户在照片详情中修改，并更新 `updated_at`；后续感想使用 `kind = reflection`，只追加，不删除或覆盖已有感想。
+- `kind = capture` 表示拍摄时的想法，后续感想使用 `kind = reflection`。两类感想的文字都可由用户修改；修改时保留 `id`、`photo_id`、`kind`、`reflected_at` 和 `created_at`，只更新 `content` 与 `updated_at`。感想不得删除或重排。
 - 单张原图最大 64 MB；原图不压缩、不旋转、不裁剪，列表缩略图位于 `cache/photo-thumbnails/`，可随时重建。
 - SHA-256 相同的原图视为重复导入并拒绝；不得用重复导入覆盖现有记录。
 - 单张和目录导入都应优先读取 EXIF 拍摄时间与 GPS；GPS 只在本机保存和绘图，不自动发送给第三方地理编码服务。用户编辑后元数据来源记为 `manual`。
@@ -514,9 +514,9 @@ Agent 未经用户明确授权，不得自动执行备份恢复或批量删除�
 - 取消目录导入会删除该导入任务及剩余待处理队列；已经成功导入的照片、原图和感想记录继续保留，取消任务不等同于删除照片。
 - 删除照片会同时删除数据库记录、拍摄想法、后续感想、原图与缩略图；若成就仍引用该原图，必须先更换成就展示图片。
 - 成就的 `imagePath` 可以直接引用图片档案 object key，不复制原图。
-- 页面负责图片二进制导入和删除；Agent/MCP 只可查询图片、更新名称/类别/时间/地点和追加感想，不开放硬删除。
+- 页面负责图片二进制导入和删除；Agent/MCP 只可查询图片、更新名称/类别/时间/地点、追加感想和编辑感想文字，不开放硬删除。
 
-MCP 操作图片时仍遵循“读取最新 `version` → 单次最小写入 → 重新读取确认”。可用工具为 `dayflow_list_photos`、`dayflow_get_photo`、`dayflow_update_photo` 和 `dayflow_add_photo_reflection`。
+MCP 操作图片时仍遵循“读取最新 `version` → 单次最小写入 → 重新读取确认”。可用工具为 `dayflow_list_photos`、`dayflow_get_photo`、`dayflow_update_photo`、`dayflow_add_photo_reflection` 和 `dayflow_update_photo_reflection`。
 
 ## 13. SQLite 迁移与远程后端边界
 

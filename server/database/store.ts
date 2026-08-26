@@ -516,6 +516,22 @@ export class SqliteDataStore {
     });
   }
 
+  updatePhotoReflection(id: string, content: string, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const current = readDatabaseSnapshot(connection).photoReflections.find((reflection) => reflection.id === id);
+      if (!current) throw new NotFoundError("未找到照片感想");
+      const parsed = photoReflectionSchema.parse({
+        ...current,
+        content: content.trim(),
+        updatedAt: new Date().toISOString(),
+      });
+      if (parsed.kind === "reflection" && !parsed.content) throw new ValidationError("感想内容不能为空");
+      connection.prepare("UPDATE photo_reflections SET content = ?, updated_at = ? WHERE id = ?")
+        .run(parsed.content, parsed.updatedAt, parsed.id);
+      return parsed;
+    });
+  }
+
   updateCaptureThought(photoId: string, content: string, expectedVersion?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const now = new Date().toISOString();
