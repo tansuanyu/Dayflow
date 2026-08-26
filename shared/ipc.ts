@@ -85,13 +85,6 @@ export type DayflowDesktopBridge = DayflowDataTransport & {
   lockStatus: () => Promise<DayflowLockStatus>;
   unlock: (password: string) => Promise<DayflowLockStatus>;
   setLockPassword: (input: { currentPassword?: string; newPassword: string | null }) => Promise<DayflowLockStatus>;
-  windowDragStart: (point: { x: number; y: number }) => void;
-  windowDragMove: (point: { x: number; y: number }) => void;
-  windowDragEnd: () => void;
-  toggleMaximize: () => Promise<boolean>;
-  onWindowState: (listener: (state: { maximized: boolean; fullscreen: boolean }) => void) => () => void;
-  minimize: () => void;
-  close: () => void;
   onCloseRequested: (listener: () => void) => () => void;
   respondToClose: (input: { action: "tray" | "quit" | "cancel"; remember: boolean }) => Promise<boolean>;
   recoveryAction: (action: "restart" | "logs" | "data" | "quit") => Promise<boolean>;

@@ -6,7 +6,9 @@ import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
 import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
+import { photosByCapturedAt } from "@/shared/photo-sort";
 import { resolveDayflowDataTransport } from "./data-transport";
+import { PhotoMap } from "./photo-map";
 
 type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
 type TaskAction = "complete" | "overcomplete" | "skip" | "reopen";
@@ -268,7 +270,6 @@ export default function Home() {
   const [taskProjectFilter, setTaskProjectFilter] = useState("");
   const [coverVisible, setCoverVisible] = useState(true);
   const [coverClosing, setCoverClosing] = useState(false);
-  const [isMaximized, setIsMaximized] = useState(false);
   const [desktopWindow, setDesktopWindow] = useState(false);
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [lockStatus, setLockStatus] = useState<DayflowLockStatus>({
@@ -362,20 +363,17 @@ export default function Home() {
   useEffect(() => {
     const bridge = window.dayflowDesktop;
     if (!bridge) return;
-    const unsubscribeWindowState = bridge.onWindowState((windowState) => setIsMaximized(windowState.maximized));
     const unsubscribeClose = bridge.onCloseRequested(() => setCloseDialogVisible(true));
     void bridge
       .environment()
       .then((environment) => {
         setDesktopWindow(true);
         if (!environment) return;
-        setIsMaximized(environment.maximized);
         setShowFirstRun(environment.firstRun);
         setLockStatus(environment.lock);
       })
       .catch(() => setDesktopWindow(true));
     return () => {
-      unsubscribeWindowState();
       unsubscribeClose();
     };
   }, []);
@@ -524,9 +522,6 @@ export default function Home() {
     setCoverClosing(false);
     setCoverVisible(true);
   };
-  const toggleDesktopMaximize = () => {
-    void window.dayflowDesktop?.toggleMaximize().catch(() => undefined);
-  };
   const setCoverBackground = (dataUrl: string | null | undefined, mode: CoverBackgroundMode) =>
     act(
       () =>
@@ -541,8 +536,7 @@ export default function Home() {
   const themeStyle = themeVariables(state.settings.themeColor) as CSSProperties;
   return (
     <div className={cn("app-shell", desktopWindow && "desktop-window")} style={themeStyle}>
-      {desktopWindow && <DesktopTitlebarDrag />}
-      {desktopWindow && <DesktopWindowControls maximized={isMaximized} onMaximize={toggleDesktopMaximize} />}
+      {desktopWindow && <DesktopTitlebar />}
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">D</span>
@@ -1000,89 +994,12 @@ function Loading() {
   );
 }
 
-function DesktopTitlebarDrag() {
-  const drag = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    moved: boolean;
-  } | null>(null);
-  const previousClick = useRef<{ at: number; x: number; y: number } | null>(null);
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
-    const active = drag.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    drag.current = null;
-    window.dayflowDesktop?.windowDragEnd();
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (cancelled || active.moved) {
-      previousClick.current = null;
-      return;
-    }
-    const now = performance.now();
-    const previous = previousClick.current;
-    if (previous && now - previous.at <= 420 && Math.hypot(event.screenX - previous.x, event.screenY - previous.y) <= 8) {
-      previousClick.current = null;
-      void window.dayflowDesktop?.toggleMaximize().catch(() => undefined);
-      return;
-    }
-    previousClick.current = { at: now, x: event.screenX, y: event.screenY };
-  };
+function DesktopTitlebar() {
   return (
-    <div
-      className="desktop-titlebar-drag"
-      aria-hidden="true"
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        drag.current = {
-          pointerId: event.pointerId,
-          startX: event.screenX,
-          startY: event.screenY,
-          moved: false,
-        };
-        try {
-          event.currentTarget.setPointerCapture(event.pointerId);
-        } catch {
-          /* Synthetic diagnostics do not own a native pointer. */
-        }
-        window.dayflowDesktop?.windowDragStart({
-          x: event.screenX,
-          y: event.screenY,
-        });
-      }}
-      onPointerMove={(event) => {
-        const active = drag.current;
-        if (!active || active.pointerId !== event.pointerId || !(event.buttons & 1)) return;
-        if (!active.moved && Math.hypot(event.screenX - active.startX, event.screenY - active.startY) >= 4) active.moved = true;
-        window.dayflowDesktop?.windowDragMove({
-          x: event.screenX,
-          y: event.screenY,
-        });
-      }}
-      onPointerUp={(event) => endDrag(event)}
-      onPointerCancel={(event) => endDrag(event, true)}
-      onLostPointerCapture={(event) => {
-        if (drag.current?.pointerId !== event.pointerId) return;
-        drag.current = null;
-        previousClick.current = null;
-        window.dayflowDesktop?.windowDragEnd();
-      }}
-    />
-  );
-}
-
-function DesktopWindowControls({ maximized, onMaximize }: { maximized: boolean; onMaximize: () => void }) {
-  return (
-    <div className="desktop-window-controls" aria-label="窗口控制">
-      <button aria-label="最小化" onClick={() => window.dayflowDesktop?.minimize()}>
-        —
-      </button>
-      <button aria-label={maximized ? "还原窗口" : "最大化"} onClick={onMaximize}>
-        {maximized ? "❐" : "□"}
-      </button>
-      <button className="desktop-close" aria-label="关闭窗口" onClick={() => window.dayflowDesktop?.close()}>
-        ×
-      </button>
-    </div>
+    <header className="desktop-titlebar" aria-label="Dayflow 标题栏">
+      <span aria-hidden="true">D</span>
+      <strong>Dayflow</strong>
+    </header>
   );
 }
 
@@ -2052,7 +1969,7 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
-  const visible = useMemo(() => photos.filter((photo) => category === "全部" || photo.category === category), [category, photos]);
+  const visible = useMemo(() => photosByCapturedAt(photos.filter((photo) => category === "全部" || photo.category === category)), [category, photos]);
   const reflectionCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const reflection of reflections) counts.set(reflection.photoId, (counts.get(reflection.photoId) || 0) + 1);
@@ -2311,41 +2228,6 @@ export function PhotoBatchImportDialog({ directory, categories, defaultCategory,
         </div>
       </form>
     </div>
-  );
-}
-
-function PhotoMap({ photos, onOpen }: { photos: Photo[]; onOpen: (photo: Photo) => void }) {
-  const located = photos.filter((photo) => photo.latitude !== null && photo.longitude !== null);
-  return (
-    <section className="panel photo-map-panel">
-      <div className="photo-map-copy">
-        <div>
-          <h3>离线坐标地图</h3>
-          <p>
-            {located.length} 张有 GPS 坐标；{photos.length - located.length} 张尚未定位。
-          </p>
-        </div>
-        <small>等距圆柱投影 · 经度 / 纬度</small>
-      </div>
-      <svg className="photo-map" viewBox="0 0 1000 500" role="img" aria-label="照片拍摄位置地图">
-        {[-120, -60, 0, 60, 120].map((lon) => (
-          <line key={`lon-${lon}`} x1={((lon + 180) / 360) * 1000} y1="0" x2={((lon + 180) / 360) * 1000} y2="500" />
-        ))}
-        {[-60, -30, 0, 30, 60].map((lat) => (
-          <line key={`lat-${lat}`} x1="0" y1={((90 - lat) / 180) * 500} x2="1000" y2={((90 - lat) / 180) * 500} />
-        ))}
-        <path className="photo-map-land" d="M75 145L150 95 265 125 300 210 235 250 190 385 125 320 110 225ZM455 105L535 90 620 130 690 105 830 145 925 120 960 230 865 285 750 250 650 350 555 315 520 220 445 185Z" />
-        {located.map((photo) => (
-          <g className="photo-map-pin" key={photo.id} transform={`translate(${(((photo.longitude! + 180) / 360) * 1000).toFixed(2)} ${(((90 - photo.latitude!) / 180) * 500).toFixed(2)})`} role="button" tabIndex={0} aria-label={photo.name} onClick={() => onOpen(photo)} onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && onOpen(photo)}>
-            <circle r="11" />
-            <circle r="4" />
-            <title>
-              {photo.name} · {photo.location}
-            </title>
-          </g>
-        ))}
-      </svg>
-    </section>
   );
 }
 

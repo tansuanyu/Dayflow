@@ -19,6 +19,7 @@ files:
   - desktop/preferences.cjs
   - desktop/app-lock.cjs
   - desktop/image-processor.cjs
+  - desktop/map-resource.cjs
   - desktop/generated/data-ipc.cjs
   - package.json
 
@@ -45,6 +46,8 @@ extraResources:
     to: web/package.json
   - from: resources/default-data
     to: default-data
+  - from: resources/map
+    to: map
   - from: desktop/generated/task-cli.cjs
     to: agent/task-cli.cjs
   - from: desktop/generated/dayflow-mcp.cjs

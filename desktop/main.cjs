@@ -2,8 +2,9 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } = require("electron");
 const { createHash } = require("node:crypto");
 const { createServer } = require("node:net");
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
+const { Readable } = require("node:stream");
 const { pathToFileURL } = require("node:url");
 const { currentWallpaperMedia } = require("./wallpaper-engine.cjs");
 const { imageProcessor } = require("./image-processor.cjs");
@@ -11,11 +12,11 @@ const { createDesktopDataService, errorCode } = require("./generated/data-ipc.cj
 const { initializeDataDirectory } = require("./runtime-data.cjs");
 const { completeFirstRun, shouldShowFirstRun } = require("./preferences.cjs");
 const { hasPassword, removePassword, setPassword, verifyPassword } = require("./app-lock.cjs");
+const { mapContentType, parseByteRange, resolveMapResource } = require("./map-resource.cjs");
 const {
   appendRotatingLog,
   isAllowedRendererUrl,
   isPathInside,
-  isSafeScreenPoint,
   safeRemoveFile,
 } = require("./runtime-support.cjs");
 
@@ -31,6 +32,7 @@ const preferencesPath = path.join(userDataRoot, "preferences.json");
 const appLockPath = path.join(userDataRoot, "lock.json");
 const webRoot = app.isPackaged ? path.join(process.resourcesPath, "web") : path.join(root, "dist");
 const defaultDataDir = app.isPackaged ? path.join(process.resourcesPath, "default-data") : path.join(root, "resources", "default-data");
+const mapRoot = app.isPackaged ? path.join(process.resourcesPath, "map") : path.join(root, "resources", "map");
 const iconPath = app.isPackaged ? path.join(process.resourcesPath, "dayflow-icon.ico") : path.join(root, "dayflow-icon.ico");
 mkdirSync(logsDir, { recursive: true });
 mkdirSync(runtimeDir, { recursive: true });
@@ -43,7 +45,6 @@ let mainWindow;
 let tray;
 let controlServer;
 let activeWallpaperMedia = null;
-let windowDragState = null;
 let dataService = null;
 let rendererWorker = null;
 let unsubscribeData = null;
@@ -62,10 +63,10 @@ const rendererContentSecurityPolicy = [
   "default-src 'none'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: dayflow-asset: dayflow-wallpaper:",
+  "img-src 'self' data: blob: dayflow-asset: dayflow-wallpaper: dayflow-map:",
   "media-src 'self' blob: dayflow-wallpaper:",
-  "connect-src 'self' dayflow-app: dayflow-asset: dayflow-wallpaper:",
-  "font-src 'self' data:",
+  "connect-src 'self' dayflow-app: dayflow-asset: dayflow-wallpaper: dayflow-map:",
+  "font-src 'self' data: dayflow-map:",
   "worker-src 'self' blob:",
   "base-uri 'none'",
   "form-action 'none'",
@@ -76,6 +77,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "dayflow-app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   { scheme: "dayflow-asset", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   { scheme: "dayflow-wallpaper", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  { scheme: "dayflow-map", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 function logWindow(message) {
@@ -137,13 +139,6 @@ function senderIsMain(event, allowRecoveryPage = false) {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return false;
   const senderUrl = event.senderFrame?.url || event.sender.getURL();
   return isAllowedRendererUrl(senderUrl, developmentUrl) || (allowRecoveryPage && senderUrl.startsWith("data:text/html"));
-}
-
-function toggleWindowMaximized() {
-  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFullScreen()) return false;
-  if (mainWindow.isMaximized()) mainWindow.unmaximize();
-  else mainWindow.maximize();
-  return mainWindow.isMaximized();
 }
 
 function showMainWindow() {
@@ -268,12 +263,13 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    frame: false,
-    transparent: true,
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#00000000", symbolColor: "#ffffff", height: 46 },
+    transparent: false,
     fullscreen: false,
-    backgroundColor: "#00000000",
+    backgroundColor: "#f5f7f5",
     autoHideMenuBar: true,
-    hasShadow: false,
+    hasShadow: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -295,11 +291,6 @@ function createWindow() {
     event.preventDefault();
     if (!input.isAutoRepeat) mainWindow.setFullScreen(!mainWindow.isFullScreen());
   });
-  const sendWindowState = () => mainWindow?.webContents.send("dayflow:window-state", { maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen() });
-  mainWindow.on("maximize", sendWindowState);
-  mainWindow.on("unmaximize", sendWindowState);
-  mainWindow.on("enter-full-screen", sendWindowState);
-  mainWindow.on("leave-full-screen", sendWindowState);
   mainWindow.on("close", (event) => {
     if (isQuitting) return;
     event.preventDefault();
@@ -309,42 +300,9 @@ function createWindow() {
     mainWindow?.maximize();
     mainWindow?.show();
     setImmediate(() => logWindow(`Window state ready: maximized=${mainWindow?.isMaximized()} fullscreen=${mainWindow?.isFullScreen()}`));
-    if (process.env.DAYFLOW_WINDOW_GESTURE_SELF_TEST === "1") void runWindowGestureSelfTest();
   });
   void mainWindow.loadURL(appUrl);
   mainWindow.on("closed", () => { mainWindow = undefined; });
-}
-
-async function dispatchSyntheticTitlebarDoubleClick() {
-  await mainWindow.webContents.executeJavaScript(`new Promise((resolve) => {
-    const target = document.querySelector('.desktop-titlebar-drag');
-    if (!target) { resolve(false); return; }
-    const click = () => {
-      target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, button: 0, buttons: 1, screenX: 160, screenY: 20 }));
-      target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, button: 0, buttons: 0, screenX: 160, screenY: 20 }));
-    };
-    click();
-    setTimeout(() => { click(); setTimeout(() => resolve(true), 120); }, 100);
-  })`, true);
-  await new Promise((resolve) => setTimeout(resolve, 350));
-}
-
-async function runWindowGestureSelfTest() {
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    const initial = mainWindow.isMaximized();
-    await dispatchSyntheticTitlebarDoubleClick();
-    const afterRestore = mainWindow.isMaximized();
-    await dispatchSyntheticTitlebarDoubleClick();
-    const afterMaximize = mainWindow.isMaximized();
-    logWindow(`Window gesture self-test: initial=${initial} afterRestore=${afterRestore} afterMaximize=${afterMaximize}`);
-    process.exitCode = initial && !afterRestore && afterMaximize ? 0 : 2;
-  } catch (error) {
-    logWindow(`Window gesture self-test failed: ${error instanceof Error ? error.stack || error.message : String(error)}`);
-    process.exitCode = 2;
-  } finally {
-    app.quit();
-  }
 }
 
 function configureWallpaperProtocol() {
@@ -354,6 +312,34 @@ function configureWallpaperProtocol() {
       return new Response("Not found", { status: 404 });
     }
     return net.fetch(pathToFileURL(activeWallpaperMedia.path).toString(), { headers: request.headers });
+  });
+}
+
+function configureMapProtocol() {
+  protocol.handle("dayflow-map", (request) => {
+    try {
+      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      const target = resolveMapResource(mapRoot, request.url);
+      if (!target || !existsSync(target)) return new Response("Not found", { status: 404 });
+      const stat = statSync(target);
+      if (!stat.isFile()) return new Response("Not found", { status: 404 });
+      const range = parseByteRange(request.headers.get("range"), stat.size);
+      if (!range) return new Response("Range not satisfiable", { status: 416, headers: { "Content-Range": `bytes */${stat.size}` } });
+      const etag = `W/\"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}\"`;
+      const headers = new Headers({
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Content-Length": String(range.end - range.start + 1),
+        "Content-Type": mapContentType(target),
+        ETag: etag,
+      });
+      if (range.partial) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${stat.size}`);
+      const body = request.method === "HEAD" ? null : Readable.toWeb(createReadStream(target, { start: range.start, end: range.end }));
+      return new Response(body, { status: range.partial ? 206 : 200, headers });
+    } catch (error) {
+      logWindow(`Map protocol error: ${error instanceof Error ? error.stack || error.message : String(error)}`);
+      return new Response("Map resource error", { status: 500 });
+    }
   });
 }
 
@@ -572,36 +558,6 @@ else {
   ipcMain.on("dayflow:wallpaper-playback-status", (event, status) => {
     if (senderIsMain(event) && (status === "ready" || status === "error")) logWindow(`Wallpaper direct playback: ${status}`);
   });
-  ipcMain.on("dayflow:window-drag-start", (event, point) => {
-    if (!senderIsMain(event) || !mainWindow || mainWindow.isFullScreen() || !isSafeScreenPoint(point)) return;
-    windowDragState = { startX: point.x, startY: point.y, startBounds: mainWindow.getBounds(), wasMaximized: mainWindow.isMaximized(), moved: false };
-  });
-  ipcMain.on("dayflow:window-drag-move", (event, point) => {
-    if (!senderIsMain(event) || !mainWindow || !windowDragState || !isSafeScreenPoint(point)) return;
-    const deltaX = point.x - windowDragState.startX;
-    const deltaY = point.y - windowDragState.startY;
-    if (!windowDragState.moved && Math.hypot(deltaX, deltaY) < 4) return;
-    windowDragState.moved = true;
-
-    if (windowDragState.wasMaximized) {
-      const maximizedBounds = windowDragState.startBounds;
-      const horizontalRatio = Math.min(0.9, Math.max(0.1, (windowDragState.startX - maximizedBounds.x) / maximizedBounds.width));
-      mainWindow.unmaximize();
-      const restoredBounds = mainWindow.getBounds();
-      const nextBounds = { ...restoredBounds, x: Math.round(point.x - restoredBounds.width * horizontalRatio), y: Math.round(point.y - 20) };
-      mainWindow.setBounds(nextBounds);
-      windowDragState = { startX: point.x, startY: point.y, startBounds: nextBounds, wasMaximized: false, moved: true };
-      return;
-    }
-    mainWindow.setPosition(Math.round(windowDragState.startBounds.x + deltaX), Math.round(windowDragState.startBounds.y + deltaY));
-  });
-  ipcMain.on("dayflow:window-drag-end", (event) => { if (senderIsMain(event)) windowDragState = null; });
-  ipcMain.handle("dayflow:toggle-maximize", (event) => {
-    if (!senderIsMain(event)) return false;
-    return toggleWindowMaximized();
-  });
-  ipcMain.on("dayflow:minimize", (event) => { if (senderIsMain(event)) mainWindow.minimize(); });
-  ipcMain.on("dayflow:close", (event) => { if (senderIsMain(event)) mainWindow.close(); });
   ipcMain.handle("dayflow:respond-to-close", (event, input) => senderIsMain(event)
     ? ipcResult(async () => {
       if (!input || !["tray", "quit", "cancel"].includes(input.action) || typeof input.remember !== "boolean") {
@@ -646,6 +602,7 @@ else {
       storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
     });
     await configureRendererProtocol();
+    configureMapProtocol();
     configureDataProtocol();
     configureDataIpc();
     configureWallpaperProtocol();

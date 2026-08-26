@@ -24,18 +24,6 @@ contextBridge.exposeInMainWorld("dayflowDesktop", Object.freeze({
   lockStatus: () => invoke("dayflow:lock-status"),
   unlock: (password) => invoke("dayflow:unlock", password),
   setLockPassword: (input) => invoke("dayflow:set-lock-password", input),
-  windowDragStart: (point) => ipcRenderer.send("dayflow:window-drag-start", point),
-  windowDragMove: (point) => ipcRenderer.send("dayflow:window-drag-move", point),
-  windowDragEnd: () => ipcRenderer.send("dayflow:window-drag-end"),
-  toggleMaximize: () => ipcRenderer.invoke("dayflow:toggle-maximize"),
-  onWindowState: (listener) => {
-    if (typeof listener !== "function") return () => undefined;
-    const handler = (_event, state) => listener(state);
-    ipcRenderer.on("dayflow:window-state", handler);
-    return () => ipcRenderer.removeListener("dayflow:window-state", handler);
-  },
-  minimize: () => ipcRenderer.send("dayflow:minimize"),
-  close: () => ipcRenderer.send("dayflow:close"),
   onCloseRequested: (listener) => {
     if (typeof listener !== "function") return () => undefined;
     const handler = () => listener();

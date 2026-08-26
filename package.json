@@ -36,8 +36,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",
+    "@protomaps/basemaps": "^5.7.2",
     "@tanstack/react-virtual": "3.14.10",
     "exif-reader": "^2.0.3",
+    "maplibre-gl": "^6.6.0",
+    "pmtiles": "^4.5.0",
     "sharp": "0.35.3"
   },
   "devDependencies": {
