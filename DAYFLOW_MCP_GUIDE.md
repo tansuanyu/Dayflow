@@ -85,6 +85,8 @@ dayflow_change_task_state({
 
 dayflow_get_task({ id: "task_xxx" })
 → 确认状态和新增 completed 历史事件
+
+超量完成时把 `action` 改为 `"overcomplete"`。普通任务会返回 `completionKind: "overcompleted"`；周期实例会在新增的 `completed` 历史事件 `details.completionKind` 中记录 `overcompleted`，并照常计入完成统计。
 ```
 
 ## 5. 工具清单
@@ -101,7 +103,7 @@ dayflow_get_task({ id: "task_xxx" })
 | `dayflow_get_photo` | 读 | 读取单张图片信息和感想时间线 |
 | `dayflow_create_task` | 写 | 创建普通或周期任务 |
 | `dayflow_update_task` | 写 | 最小更新任务字段 |
-| `dayflow_change_task_state` | 写 | 完成、跳过、恢复或归档任务 |
+| `dayflow_change_task_state` | 写 | 完成、超量完成、跳过、恢复或归档任务 |
 | `dayflow_create_project` | 写 | 创建项目 |
 | `dayflow_update_project` | 写 | 更新或归档项目 |
 | `dayflow_create_achievement` | 写 | 创建无上传图片的成就 |

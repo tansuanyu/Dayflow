@@ -31,11 +31,11 @@ function revisionFromVersion(version?: string): number | undefined {
   return Number(match[1]);
 }
 
-function completionDetails(completionNote?: string): Record<string, unknown> | undefined {
+function completionDetails(completionNote?: string, overcompleted = false): Record<string, unknown> | undefined {
   const note = completionNote?.trim();
-  if (!note) return undefined;
-  if (note.length > 1000) throw new ValidationError("完成说明不能超过 1000 个字符");
-  return { completionNote: note };
+  if (note && note.length > 1000) throw new ValidationError("完成说明不能超过 1000 个字符");
+  if (!note && !overcompleted) return undefined;
+  return { ...(note ? { completionNote: note } : {}), ...(overcompleted ? { completionKind: "overcompleted" } : {}) };
 }
 
 function validateAchievementAssetPaths(achievement: Achievement) {
@@ -74,18 +74,18 @@ function replaceTaskRelations(connection: DatabaseSync, task: Task) {
 
 function insertTask(connection: DatabaseSync, task: Task, position: number) {
   connection.prepare(`
-    INSERT INTO tasks (id, title, description, project_id, priority, status, scheduled_date, due_date, created_at, updated_at, completed_at, position)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(task.id, task.title, task.description, task.projectId, task.priority, task.status, task.scheduledDate, task.dueDate, task.createdAt, task.updatedAt, task.completedAt, position);
+    INSERT INTO tasks (id, title, description, project_id, priority, status, completion_kind, scheduled_date, due_date, created_at, updated_at, completed_at, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(task.id, task.title, task.description, task.projectId, task.priority, task.status, task.completionKind, task.scheduledDate, task.dueDate, task.createdAt, task.updatedAt, task.completedAt, position);
   replaceTaskRelations(connection, task);
 }
 
 function updateTaskRecord(connection: DatabaseSync, task: Task) {
   connection.prepare("DELETE FROM recurrence_rules WHERE task_id = ?").run(task.id);
   connection.prepare(`
-    UPDATE tasks SET title = ?, description = ?, project_id = ?, priority = ?, status = ?, scheduled_date = ?,
+    UPDATE tasks SET title = ?, description = ?, project_id = ?, priority = ?, status = ?, completion_kind = ?, scheduled_date = ?,
       due_date = ?, updated_at = ?, completed_at = ? WHERE id = ?
-  `).run(task.title, task.description, task.projectId, task.priority, task.status, task.scheduledDate, task.dueDate, task.updatedAt, task.completedAt, task.id);
+  `).run(task.title, task.description, task.projectId, task.priority, task.status, task.completionKind, task.scheduledDate, task.dueDate, task.updatedAt, task.completedAt, task.id);
   replaceTaskRelations(connection, task);
 }
 
@@ -225,7 +225,7 @@ export class SqliteDataStore {
     });
   }
 
-  taskAction(id: string, action: "complete" | "skip" | "reopen", occurrenceDate?: string, expectedVersion?: string, completionNote?: string) {
+  taskAction(id: string, action: "complete" | "overcomplete" | "skip" | "reopen", occurrenceDate?: string, expectedVersion?: string, completionNote?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const snapshot = readDatabaseSnapshot(connection);
       const task = snapshot.tasks.find((item) => item.id === id);
@@ -238,17 +238,20 @@ export class SqliteDataStore {
         const currentOutcome = occurrenceOutcome(snapshot.history, id, date);
         if (action === "reopen" && currentOutcome === null) throw new ValidationError("该周期实例尚未完成或跳过");
         if (action !== "reopen" && currentOutcome !== null) throw new ValidationError("该周期实例已经处理，请先恢复后再修改");
-        appendHistory(connection, historyEvent(id, action === "complete" ? "completed" : action === "skip" ? "skipped" : "reopened", date, action === "complete" ? completionDetails(completionNote) : undefined));
-      } else if (action === "complete") {
+        const completes = action === "complete" || action === "overcomplete";
+        appendHistory(connection, historyEvent(id, completes ? "completed" : action === "skip" ? "skipped" : "reopened", date, completes ? completionDetails(completionNote, action === "overcomplete") : undefined));
+      } else if (action === "complete" || action === "overcomplete") {
         if (task.status !== "active") throw new ValidationError("只有进行中的普通任务可以完成");
         task.status = "completed";
+        task.completionKind = action === "overcomplete" ? "overcompleted" : "completed";
         task.completedAt = now;
         task.updatedAt = now;
         updateTaskRecord(connection, task);
-        appendHistory(connection, historyEvent(id, "completed", null, completionDetails(completionNote)));
+        appendHistory(connection, historyEvent(id, "completed", null, completionDetails(completionNote, action === "overcomplete")));
       } else if (action === "reopen") {
         if (task.status !== "completed") throw new ValidationError("只有已完成的普通任务可以恢复");
         task.status = "active";
+        task.completionKind = null;
         task.completedAt = null;
         task.updatedAt = now;
         updateTaskRecord(connection, task);
@@ -258,7 +261,7 @@ export class SqliteDataStore {
     });
   }
 
-  batch(ids: string[], action: "complete" | "archive" | "project" | "tags", value: unknown, occurrenceDate: string | undefined, expectedVersion?: string) {
+  batch(ids: string[], action: "complete" | "overcomplete" | "archive" | "project" | "tags", value: unknown, occurrenceDate: string | undefined, expectedVersion?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const snapshot = readDatabaseSnapshot(connection);
       const now = new Date().toISOString();
@@ -266,17 +269,18 @@ export class SqliteDataStore {
       const targets = snapshot.tasks.filter((task) => requestedIds.has(task.id));
       if (targets.length !== requestedIds.size) throw new NotFoundError("部分任务不存在，请刷新后重试");
       for (const task of targets) {
-        if (action === "complete") {
+        if (action === "complete" || action === "overcomplete") {
           if (task.recurrence) {
             const date = occurrenceDate || todayInTimezone(snapshot.settings.timezone);
             if (!isIsoDate(date) || !occursOn(task, date)) throw new ValidationError(`任务“${task.title}”在所选日期没有周期实例`);
             if (occurrenceOutcome(snapshot.history, task.id, date) !== null) throw new ValidationError(`任务“${task.title}”的周期实例已经处理`);
-            appendHistory(connection, historyEvent(task.id, "completed", date));
+            appendHistory(connection, historyEvent(task.id, "completed", date, completionDetails(undefined, action === "overcomplete")));
           } else {
             if (task.status !== "active") throw new ValidationError(`任务“${task.title}”不是进行中状态`);
             task.status = "completed";
+            task.completionKind = action === "overcomplete" ? "overcompleted" : "completed";
             task.completedAt = now;
-            appendHistory(connection, historyEvent(task.id, "completed"));
+            appendHistory(connection, historyEvent(task.id, "completed", null, completionDetails(undefined, action === "overcomplete")));
           }
         } else if (action === "archive") {
           if (task.status === "archived") throw new ValidationError(`任务“${task.title}”已经归档`);

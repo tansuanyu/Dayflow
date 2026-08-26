@@ -63,7 +63,7 @@ export function readDatabaseSnapshot(connection: DatabaseSync): DatabaseSnapshot
   }]));
 
   const tasks = (connection.prepare(`
-    SELECT id, title, description, project_id AS projectId, priority, status,
+    SELECT id, title, description, project_id AS projectId, priority, status, completion_kind AS completionKind,
            scheduled_date AS scheduledDate, due_date AS dueDate,
            created_at AS createdAt, updated_at AS updatedAt, completed_at AS completedAt
     FROM tasks ORDER BY position

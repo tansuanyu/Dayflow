@@ -32,7 +32,7 @@ async function isolatedService() {
   return { root, store, handle, service: new DayflowMcpService(handle) };
 }
 
-test("MCP 语义服务通过版本门禁创建、查询和完成任务", async () => {
+test("MCP 语义服务通过版本门禁创建、查询和超量完成任务", async () => {
   const fixture = await isolatedService();
   try {
     const status = await fixture.service.status();
@@ -49,12 +49,15 @@ test("MCP 语义服务通过版本门禁创建、查询和完成任务", async (
 
     const completed = await fixture.service.changeTaskState({
       id: created.task.id,
-      action: "complete",
+      action: "overcomplete",
       completionNote: "由 MCP 语义工具完成",
       expectedVersion: found.version,
     });
     assert.equal(completed.task.status, "completed");
-    assert.equal(fixture.service.getTask(created.task.id).history.at(-1)?.action, "completed");
+    assert.equal(completed.task.completionKind, "overcompleted");
+    assert.equal(fixture.service.getTask(created.task.id).history.at(-1)?.details?.completionKind, "overcompleted");
+    assert.deepEqual(fixture.service.listTasks({ status: "overcompleted" }).tasks.map((task) => task.id), [created.task.id]);
+    assert.equal(fixture.service.listTasks({ status: "completed" }).tasks.length, 0);
     await assert.rejects(
       () => fixture.service.updateTask({ id: created.task.id, title: "旧版本覆盖", expectedVersion: status.version }),
       ConflictError,
@@ -84,18 +87,19 @@ test("MCP 周期任务状态变更必须明确实例日期", async () => {
     await assert.rejects(
       () => fixture.service.changeTaskState({
         id: created.task.id,
-        action: "complete",
+        action: "overcomplete",
         expectedVersion: created.version,
       }),
       ValidationError,
     );
     const completed = await fixture.service.changeTaskState({
       id: created.task.id,
-      action: "complete",
+      action: "overcomplete",
       occurrenceDate: "2026-08-25",
       expectedVersion: created.version,
     });
     assert.match(completed.version, /^db:\d+$/);
+    assert.equal(fixture.service.getTask(created.task.id).history.at(-1)?.details?.completionKind, "overcompleted");
   } finally {
     fixture.store.dispose();
     await rm(fixture.root, { recursive: true, force: true });

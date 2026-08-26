@@ -133,11 +133,11 @@ function event(taskId: string, action: HistoryEvent["action"], occurrenceDate: s
   return { id: `evt_${randomUUID()}`, taskId, action, occurrenceDate, at: new Date().toISOString(), ...(details ? { details } : {}) };
 }
 
-function completionDetails(completionNote?: string): Record<string, unknown> | undefined {
+function completionDetails(completionNote?: string, overcompleted = false): Record<string, unknown> | undefined {
   const note = completionNote?.trim();
-  if (!note) return undefined;
-  if (note.length > 1000) throw new ValidationError("完成说明不能超过 1000 个字符");
-  return { completionNote: note };
+  if (note && note.length > 1000) throw new ValidationError("完成说明不能超过 1000 个字符");
+  if (!note && !overcompleted) return undefined;
+  return { ...(note ? { completionNote: note } : {}), ...(overcompleted ? { completionKind: "overcompleted" } : {}) };
 }
 
 export class DataStore {
@@ -428,7 +428,7 @@ export class DataStore {
     }, ["tasks", "history"]);
   }
 
-  taskAction(id: string, action: "complete" | "skip" | "reopen", occurrenceDate?: string, expectedVersion?: string, completionNote?: string) {
+  taskAction(id: string, action: "complete" | "overcomplete" | "skip" | "reopen", occurrenceDate?: string, expectedVersion?: string, completionNote?: string) {
     return this.mutate(expectedVersion, (draft) => {
       const task = draft.tasks.tasks.find((item) => item.id === id);
       if (!task) throw new NotFoundError("未找到任务");
@@ -440,16 +440,19 @@ export class DataStore {
         const currentOutcome = occurrenceOutcome(draft.history.events, id, date);
         if (action === "reopen" && currentOutcome === null) throw new ValidationError("该周期实例尚未完成或跳过");
         if (action !== "reopen" && currentOutcome !== null) throw new ValidationError("该周期实例已经处理，请先恢复后再修改");
-        draft.history.events.push(event(id, action === "complete" ? "completed" : action === "skip" ? "skipped" : "reopened", date, action === "complete" ? completionDetails(completionNote) : undefined));
-      } else if (action === "complete") {
+        const completes = action === "complete" || action === "overcomplete";
+        draft.history.events.push(event(id, completes ? "completed" : action === "skip" ? "skipped" : "reopened", date, completes ? completionDetails(completionNote, action === "overcomplete") : undefined));
+      } else if (action === "complete" || action === "overcomplete") {
         if (task.status !== "active") throw new ValidationError("只有进行中的普通任务可以完成");
         task.status = "completed";
+        task.completionKind = action === "overcomplete" ? "overcompleted" : "completed";
         task.completedAt = now;
         task.updatedAt = now;
-        draft.history.events.push(event(id, "completed", null, completionDetails(completionNote)));
+        draft.history.events.push(event(id, "completed", null, completionDetails(completionNote, action === "overcomplete")));
       } else if (action === "reopen") {
         if (task.status !== "completed") throw new ValidationError("只有已完成的普通任务可以恢复");
         task.status = "active";
+        task.completionKind = null;
         task.completedAt = null;
         task.updatedAt = now;
         draft.history.events.push(event(id, "reopened"));
@@ -460,7 +463,7 @@ export class DataStore {
     }, ["tasks", "history"]);
   }
 
-  batch(ids: string[], action: "complete" | "archive" | "project" | "tags", value: unknown, occurrenceDate: string | undefined, expectedVersion?: string) {
+  batch(ids: string[], action: "complete" | "overcomplete" | "archive" | "project" | "tags", value: unknown, occurrenceDate: string | undefined, expectedVersion?: string) {
     return this.mutate(expectedVersion, (draft) => {
       const now = new Date().toISOString();
       const touched: Task[] = [];
@@ -468,17 +471,18 @@ export class DataStore {
       const targets = draft.tasks.tasks.filter((item) => requestedIds.has(item.id));
       if (targets.length !== requestedIds.size) throw new NotFoundError("部分任务不存在，请刷新后重试");
       for (const task of targets) {
-        if (action === "complete") {
+        if (action === "complete" || action === "overcomplete") {
           if (task.recurrence) {
             const date = occurrenceDate || todayInTimezone(draft.settings.timezone);
             if (!isIsoDate(date) || !occursOn(task, date)) throw new ValidationError(`任务“${task.title}”在所选日期没有周期实例`);
             if (occurrenceOutcome(draft.history.events, task.id, date) !== null) throw new ValidationError(`任务“${task.title}”的周期实例已经处理`);
-            draft.history.events.push(event(task.id, "completed", date));
+            draft.history.events.push(event(task.id, "completed", date, completionDetails(undefined, action === "overcomplete")));
           } else {
             if (task.status !== "active") throw new ValidationError(`任务“${task.title}”不是进行中状态`);
             task.status = "completed";
+            task.completionKind = action === "overcomplete" ? "overcompleted" : "completed";
             task.completedAt = now;
-            draft.history.events.push(event(task.id, "completed"));
+            draft.history.events.push(event(task.id, "completed", null, completionDetails(undefined, action === "overcomplete")));
           }
         } else if (action === "archive") {
           if (task.status === "archived") throw new ValidationError(`任务“${task.title}”已经归档`);

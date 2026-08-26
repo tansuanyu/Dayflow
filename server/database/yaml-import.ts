@@ -43,8 +43,8 @@ function insertDocuments(connection: DatabaseSync, documents: DayflowDocuments, 
   ));
 
   const insertTask = connection.prepare(`
-    INSERT INTO tasks (id, title, description, project_id, priority, status, scheduled_date, due_date, created_at, updated_at, completed_at, position)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO tasks (id, title, description, project_id, priority, status, completion_kind, scheduled_date, due_date, created_at, updated_at, completed_at, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertTag = connection.prepare("INSERT INTO task_tags (task_id, tag, position) VALUES (?, ?, ?)");
   const insertRecurrence = connection.prepare(`
@@ -53,7 +53,7 @@ function insertDocuments(connection: DatabaseSync, documents: DayflowDocuments, 
   `);
   const insertWeekday = connection.prepare("INSERT INTO recurrence_weekdays (task_id, weekday, position) VALUES (?, ?, ?)");
   documents.tasks.tasks.forEach((task, position) => {
-    insertTask.run(task.id, task.title, task.description, task.projectId, task.priority, task.status, task.scheduledDate, task.dueDate, task.createdAt, task.updatedAt, task.completedAt, position);
+    insertTask.run(task.id, task.title, task.description, task.projectId, task.priority, task.status, task.completionKind, task.scheduledDate, task.dueDate, task.createdAt, task.updatedAt, task.completedAt, position);
     task.tags.forEach((tag, tagPosition) => insertTag.run(task.id, tag, tagPosition));
     if (task.recurrence) {
       insertRecurrence.run(task.id, task.recurrence.type, task.recurrence.interval, task.recurrence.startDate, task.recurrence.endDate, task.recurrence.monthDay, task.recurrence.missedPolicy ?? null);

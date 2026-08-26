@@ -140,6 +140,7 @@ Dayflow-Agent.cmd validate --json
 Dayflow-Agent.cmd list --today --json
 Dayflow-Agent.cmd add --title "准备周报" --due 2026-08-14 --priority high --json
 Dayflow-Agent.cmd complete --id task_xxx --note "已交付" --json
+Dayflow-Agent.cmd overcomplete --id task_xxx --note "额外交付验收材料" --json
 ```
 
 任何 AI Agent 在写入前都必须先阅读 [`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md)，执行“校验 → 查询 → 一次最小修改 → 再校验 → 再查询”。不要依据聊天记忆猜测任务状态，也不要在用户未明确授权时恢复备份、批量修改或删除数据。

@@ -74,12 +74,14 @@ Dayflow-Agent.cmd update --id task_xxx --priority urgent --json
 Dayflow-Agent.cmd delay --id task_xxx --date 2026-08-27 --json
 Dayflow-Agent.cmd archive --id task_xxx --json
 Dayflow-Agent.cmd complete --id task_xxx --note "已交付最终文件" --json
+Dayflow-Agent.cmd overcomplete --id task_xxx --note "额外交付验收材料" --json
 Dayflow-Agent.cmd complete --id task_recurring --date 2026-08-25 --note "本次已完成" --json
+Dayflow-Agent.cmd overcomplete --id task_recurring --date 2026-08-25 --note "本次超过计划目标" --json
 Dayflow-Agent.cmd skip --id task_recurring --date 2026-08-25 --json
 Dayflow-Agent.cmd reopen --id task_xxx --json
 ```
 
-周期任务的 `--date` 是实例日期，必须对应规则实际发生日。周期完成只追加历史事件，不能改变任务整体状态。
+周期任务的 `--date` 是实例日期，必须对应规则实际发生日。`overcomplete` 表示超量完成，仍计入完成统计；周期完成只追加历史事件，不能改变任务整体状态。
 
 ## 6. 成就与照片
 

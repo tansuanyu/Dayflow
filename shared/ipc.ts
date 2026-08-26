@@ -8,8 +8,8 @@ export type DayflowDataCommand =
   | { type: "task.create"; input: Partial<Task> & Pick<Task, "title">; version?: string }
   | { type: "task.update"; id: string; input: Partial<Task>; version?: string }
   | { type: "task.delete"; id: string; version?: string }
-  | { type: "task.action"; id: string; action: "complete" | "skip" | "reopen"; occurrenceDate?: string; completionNote?: string; version?: string }
-  | { type: "task.batch"; ids: string[]; action: "complete" | "archive" | "project" | "tags"; value?: unknown; occurrenceDate?: string; version?: string }
+  | { type: "task.action"; id: string; action: "complete" | "overcomplete" | "skip" | "reopen"; occurrenceDate?: string; completionNote?: string; version?: string }
+  | { type: "task.batch"; ids: string[]; action: "complete" | "overcomplete" | "archive" | "project" | "tags"; value?: unknown; occurrenceDate?: string; version?: string }
   | { type: "project.create"; input: Partial<Project> & Pick<Project, "name">; version?: string }
   | { type: "project.update"; id: string; input: Partial<Project>; version?: string }
   | { type: "project.delete"; id: string; version?: string }

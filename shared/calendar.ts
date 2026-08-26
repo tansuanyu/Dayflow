@@ -1,4 +1,4 @@
-import { addDays } from "./model";
+import { addDays, isCompletedOutcome, type OccurrenceOutcome } from "./model";
 
 export type OfficialDay = { type: "work" | "rest"; label: "班" | "休" };
 
@@ -19,8 +19,8 @@ export type CalendarRecurringProgress = {
   visible: boolean;
 };
 
-export function calendarRecurringProgress(outcomes: Array<"completed" | "skipped" | null>): CalendarRecurringProgress {
-  const completed = outcomes.filter((outcome) => outcome === "completed").length;
+export function calendarRecurringProgress(outcomes: OccurrenceOutcome[]): CalendarRecurringProgress {
+  const completed = outcomes.filter(isCompletedOutcome).length;
   const skipped = outcomes.filter((outcome) => outcome === "skipped").length;
   return {
     total: outcomes.length,

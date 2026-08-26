@@ -110,6 +110,25 @@ test("一次性任务完成说明写入完成事件", async () => {
   assert.equal(next.history.some((event) => event.taskId === task.id && event.action === "completed" && event.details?.completionNote === "最终文件已交付"), true);
 });
 
+test("文件存储支持普通任务和周期实例超量完成并可恢复", async () => {
+  const store = await createStore({ watchFiles: false });
+  const ordinary = await store.createTask({ title: "超量交付" }, store.getState().version);
+  await store.taskAction(ordinary.id, "overcomplete", undefined, store.getState().version, "额外交付测试报告");
+  let state = store.getState();
+  assert.equal(state.tasks.find((item) => item.id === ordinary.id)?.completionKind, "overcompleted");
+  assert.equal(state.history.at(-1)?.details?.completionKind, "overcompleted");
+  await store.taskAction(ordinary.id, "reopen", undefined, state.version);
+  state = store.getState();
+  assert.equal(state.tasks.find((item) => item.id === ordinary.id)?.completionKind, null);
+
+  const recurring = await store.createTask({
+    title: "周期超量交付",
+    recurrence: { type: "daily", interval: 1, startDate: "2026-07-22", endDate: null, weekdays: [], monthDay: null, missedPolicy: "merge" },
+  }, state.version);
+  await store.taskAction(recurring.id, "overcomplete", "2026-07-22", store.getState().version);
+  assert.equal(store.getState().history.at(-1)?.details?.completionKind, "overcompleted");
+});
+
 test("重复完成和无效周期日期会被拒绝", async () => {
   const store = await createStore({ watchFiles: false });
   const task = await store.createTask({ title: "状态约束测试" }, store.getState().version);

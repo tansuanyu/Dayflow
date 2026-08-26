@@ -24,7 +24,7 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
   const fixture = await temporaryDatabase();
   const database = openDayflowDatabase({ path: fixture.filename });
   try {
-    assert.equal(database.schemaVersion, 5);
+    assert.equal(database.schemaVersion, 6);
     assert.equal(database.version, "db:0");
     const tables = database.connection.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as { name: string }[];
     assert.deepEqual(tables.map((row) => row.name), [
@@ -59,10 +59,29 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
 test("数据库迁移可重复执行并拒绝被改写的历史迁移", () => {
   const connection = new DatabaseSync(":memory:");
   try {
-    assert.equal(applyDatabaseMigrations(connection), 5);
-    assert.equal(applyDatabaseMigrations(connection), 5);
+    assert.equal(applyDatabaseMigrations(connection), 6);
+    assert.equal(applyDatabaseMigrations(connection), 6);
     const changed: DatabaseMigration[] = [{ ...dayflowMigrations[0], sql: `${dayflowMigrations[0].sql}\nSELECT 1;` }];
     assert.throws(() => applyDatabaseMigrations(connection, changed), /迁移 1 与程序内置定义不一致/);
+  } finally {
+    connection.close();
+  }
+});
+
+test("schema v6 为既有完成任务补齐普通完成类型", () => {
+  const connection = new DatabaseSync(":memory:");
+  try {
+    assert.equal(applyDatabaseMigrations(connection, dayflowMigrations.slice(0, 5)), 5);
+    connection.prepare(`
+      INSERT INTO tasks (id, title, description, project_id, priority, status, scheduled_date, due_date, created_at, updated_at, completed_at, position)
+      VALUES ('task_existing_completed', '既有完成任务', '', NULL, 'medium', 'completed', NULL, NULL, '2026-08-25T00:00:00.000Z', '2026-08-25T01:00:00.000Z', '2026-08-25T01:00:00.000Z', 0)
+    `).run();
+    assert.equal(applyDatabaseMigrations(connection), 6);
+    assert.deepEqual({ ...connection.prepare("SELECT status, completion_kind FROM tasks WHERE id = 'task_existing_completed'").get() }, {
+      status: "completed",
+      completion_kind: "completed",
+    });
+    assert.throws(() => connection.prepare("UPDATE tasks SET completion_kind = 'invalid' WHERE id = 'task_existing_completed'").run(), /constraint/i);
   } finally {
     connection.close();
   }
@@ -90,7 +109,7 @@ test("只读连接验证已有 schema 且不会执行写迁移", async () => {
   writable.close();
   const readOnly = openDayflowDatabase({ path: fixture.filename, readOnly: true });
   try {
-    assert.equal(readOnly.schemaVersion, 5);
+    assert.equal(readOnly.schemaVersion, 6);
     assert.equal(readOnly.version, "db:0");
     assert.throws(() => readOnly.connection.exec("INSERT INTO projects (id, name, description, color, status, created_at, updated_at) VALUES ('x', 'x', '', '#167d72', 'active', 'x', 'x')"), /read.?only/i);
   } finally {

@@ -14,7 +14,7 @@ import { SqliteDataStore } from "../database/store";
 type TaskFilters = {
   today?: boolean;
   projectId?: string | null;
-  status?: Task["status"];
+  status?: Task["status"] | "overcompleted";
   query?: string;
   limit?: number;
 };
@@ -58,7 +58,9 @@ export class DayflowMcpService {
     let tasks = state.tasks;
     if (filters.today) tasks = tasks.filter((task) => taskNeedsAttentionOn(task, state.history, today));
     if (filters.projectId !== undefined) tasks = tasks.filter((task) => task.projectId === filters.projectId);
-    if (filters.status) tasks = tasks.filter((task) => task.status === filters.status);
+    if (filters.status === "overcompleted") tasks = tasks.filter((task) => task.status === "completed" && task.completionKind === "overcompleted");
+    else if (filters.status === "completed") tasks = tasks.filter((task) => task.status === "completed" && task.completionKind !== "overcompleted");
+    else if (filters.status) tasks = tasks.filter((task) => task.status === filters.status);
     if (normalizedQuery) {
       tasks = tasks.filter((task) => [task.title, task.description, ...task.tags].some((value) => value.toLocaleLowerCase().includes(normalizedQuery)));
     }
@@ -150,7 +152,7 @@ export class DayflowMcpService {
 
   async changeTaskState(input: {
     id: string;
-    action: "complete" | "skip" | "reopen" | "archive";
+    action: "complete" | "overcomplete" | "skip" | "reopen" | "archive";
     occurrenceDate?: string;
     completionNote?: string;
     expectedVersion: string;

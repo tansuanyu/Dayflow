@@ -74,7 +74,7 @@ export function createDayflowMcpServer(options: {
     inputSchema: z.object({
       today: z.boolean().optional(),
       project_id: z.string().min(3).nullable().optional().describe("null 表示无项目任务"),
-      status: z.enum(["active", "completed", "archived"]).optional(),
+      status: z.enum(["active", "completed", "overcompleted", "archived"]).optional(),
       query: z.string().max(160).optional(),
       limit: z.number().int().min(1).max(500).optional(),
     }),
@@ -187,11 +187,11 @@ export function createDayflowMcpServer(options: {
 
   server.registerTool("dayflow_change_task_state", {
     title: "变更 Dayflow 任务状态",
-    description: "完成、跳过、恢复或归档任务。周期任务的完成/跳过/恢复必须明确 occurrence_date。",
+    description: "完成、超量完成、跳过、恢复或归档任务。周期任务的完成/超量完成/跳过/恢复必须明确 occurrence_date。",
     inputSchema: z.object({
       expected_version: versionSchema,
       id: z.string().min(3),
-      action: z.enum(["complete", "skip", "reopen", "archive"]),
+      action: z.enum(["complete", "overcomplete", "skip", "reopen", "archive"]),
       occurrence_date: dateSchema.optional(),
       completion_note: z.string().max(1000).optional(),
     }),

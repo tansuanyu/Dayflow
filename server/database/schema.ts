@@ -285,4 +285,13 @@ export const dayflowMigrations: readonly DatabaseMigration[] = [
       CREATE INDEX photo_import_jobs_status_updated_idx ON photo_import_jobs(status, updated_at);
     `,
   },
+  {
+    version: 6,
+    name: "task_completion_kind",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN completion_kind TEXT
+        CHECK (completion_kind IS NULL OR completion_kind IN ('completed', 'overcompleted'));
+      UPDATE tasks SET completion_kind = 'completed' WHERE status = 'completed';
+    `,
+  },
 ];

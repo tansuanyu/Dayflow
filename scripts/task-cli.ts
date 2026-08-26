@@ -57,6 +57,7 @@ try {
     if (values.has("tags")) patch.tags = String(values.get("tags") || "").split(",").filter(Boolean);
     out(await store.updateTask(id, patch, state.version));
   } else if (command === "complete") out(await store.taskAction(required("id"), "complete", String(values.get("date") || todayInTimezone(state.settings.timezone)), state.version, values.get("note") ? String(values.get("note")) : undefined));
+  else if (command === "overcomplete") out(await store.taskAction(required("id"), "overcomplete", String(values.get("date") || todayInTimezone(state.settings.timezone)), state.version, values.get("note") ? String(values.get("note")) : undefined));
   else if (command === "skip") out(await store.taskAction(required("id"), "skip", required("date"), state.version));
   else if (command === "reopen") out(await store.taskAction(required("id"), "reopen", values.get("date") ? String(values.get("date")) : undefined, state.version));
   else if (command === "delay") out(await store.updateTask(required("id"), { scheduledDate: required("date") }, state.version));
@@ -82,7 +83,7 @@ try {
   else if (command === "achievement-achieve") out(await store.setAchievementStatus(required("id"), "achieved", state.version));
   else if (command === "achievement-reopen") out(await store.setAchievementStatus(required("id"), "locked", state.version));
   else if (command === "achievement-delete") out(await store.deleteAchievement(required("id"), state.version));
-  else out({ commands: ["list", "backlog", "add", "update", "complete", "skip", "reopen", "delay", "archive", "achievement-list", "achievement-add", "achievement-update", "achievement-achieve", "achievement-reopen", "achievement-delete", "validate"], guide: "源码版参见 data/README.md；安装版参见安装目录 DAYFLOW_AGENT_GUIDE.md" });
+  else out({ commands: ["list", "backlog", "add", "update", "complete", "overcomplete", "skip", "reopen", "delay", "archive", "achievement-list", "achievement-add", "achievement-update", "achievement-achieve", "achievement-reopen", "achievement-delete", "validate"], guide: "源码版参见 data/README.md；安装版参见安装目录 DAYFLOW_AGENT_GUIDE.md" });
 } catch (error) {
   console.error(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }, null, 2));
   process.exitCode = 1;

@@ -19,7 +19,11 @@ test("IPC 数据服务可以读取状态并执行语义化任务命令", async (
     const response = await service.execute({ type: "task.create", input: { title: "IPC 测试任务" }, version: initial.version });
     assert.notEqual(response.state.version, initial.version);
     assert.equal(response.state.tasks.some((task) => task.title === "IPC 测试任务"), true);
-    const themed = await service.execute({ type: "settings.themeColor", color: "#7c3aed", version: response.state.version });
+    const created = response.state.tasks.find((task) => task.title === "IPC 测试任务")!;
+    const overcompleted = await service.execute({ type: "task.action", id: created.id, action: "overcomplete", completionNote: "IPC 超量完成", version: response.state.version });
+    assert.equal(overcompleted.state.tasks.find((task) => task.id === created.id)?.completionKind, "overcompleted");
+    assert.equal(overcompleted.state.history.at(-1)?.details?.completionKind, "overcompleted");
+    const themed = await service.execute({ type: "settings.themeColor", color: "#7c3aed", version: overcompleted.state.version });
     assert.equal(themed.state.settings.themeColor, "#7c3aed");
     const closeBehavior = await service.execute({ type: "settings.closeBehavior", behavior: "tray", version: themed.state.version });
     assert.equal(closeBehavior.state.settings.closeBehavior, "tray");

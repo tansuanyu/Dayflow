@@ -36,6 +36,7 @@ export const taskSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(32)).default([]),
   priority: z.enum(["low", "medium", "high", "urgent"]).default("medium"),
   status: z.enum(["active", "completed", "archived"]).default("active"),
+  completionKind: z.enum(["completed", "overcompleted"]).nullable().default(null),
   scheduledDate: isoDate.nullable().default(null),
   dueDate: isoDate.nullable().default(null),
   recurrence: recurrenceSchema.nullable().default(null),
@@ -141,6 +142,8 @@ export const historyDocumentSchema = z.object({ schemaVersion: z.literal(1), eve
 export const achievementsDocumentSchema = z.object({ schemaVersion: z.literal(1), achievements: z.array(achievementSchema) });
 
 export type Task = z.infer<typeof taskSchema>;
+export type CompletionKind = NonNullable<Task["completionKind"]>;
+export type OccurrenceOutcome = CompletionKind | "skipped" | null;
 export type Project = z.infer<typeof projectSchema>;
 export type Recurrence = z.infer<typeof recurrenceSchema>;
 export type MissedPolicy = NonNullable<Recurrence["missedPolicy"]>;
@@ -348,17 +351,20 @@ export function occurrenceOutcome(history: HistoryEvent[], taskId: string, date:
     const event = history[index];
     if (event.taskId !== taskId || event.occurrenceDate !== date) continue;
     if (event.action === "reopened") return null;
-    return event.action === "completed" || event.action === "skipped" ? event.action : null;
+    if (event.action === "skipped") return "skipped";
+    if (event.action === "completed") return event.details?.completionKind === "overcompleted" ? "overcompleted" : "completed";
+    return null;
   }
   return null;
 }
 
-function occurrenceOutcomesForTask(history: HistoryEvent[], taskId: string): Map<string, "completed" | "skipped" | null> {
-  const outcomes = new Map<string, "completed" | "skipped" | null>();
+function occurrenceOutcomesForTask(history: HistoryEvent[], taskId: string): Map<string, OccurrenceOutcome> {
+  const outcomes = new Map<string, OccurrenceOutcome>();
   for (const event of history) {
     if (event.taskId !== taskId || !event.occurrenceDate) continue;
     if (event.action === "reopened") outcomes.set(event.occurrenceDate, null);
-    else if (event.action === "completed" || event.action === "skipped") outcomes.set(event.occurrenceDate, event.action);
+    else if (event.action === "skipped") outcomes.set(event.occurrenceDate, "skipped");
+    else if (event.action === "completed") outcomes.set(event.occurrenceDate, event.details?.completionKind === "overcompleted" ? "overcompleted" : "completed");
   }
   return outcomes;
 }
@@ -399,6 +405,15 @@ export function recurrenceBacklogItemsFor(tasks: Task[], history: HistoryEvent[]
 export function taskNeedsAttentionOn(task: Task, history: HistoryEvent[], date: string): boolean {
   if (task.status !== "active") return false;
   return taskAppearsOn(task, date, date) || recurrenceBacklogFor(task, history, date) !== null;
+}
+
+export function isCompletedOutcome(outcome: OccurrenceOutcome): outcome is CompletionKind {
+  return outcome === "completed" || outcome === "overcompleted";
+}
+
+export function taskCompletionKind(task: Task): CompletionKind | null {
+  if (task.status !== "completed") return null;
+  return task.completionKind === "overcompleted" ? "overcompleted" : "completed";
 }
 
 export const NO_PROJECT_FILTER = "__no_project__";
@@ -446,7 +461,7 @@ export function recurrenceProgressFor(task: Task, history: HistoryEvent[], today
       if (!occursOn(activeTask, date)) continue;
       expected += 1;
       const outcome = outcomes.get(date) ?? null;
-      if (outcome === "completed") completed += 1;
+      if (isCompletedOutcome(outcome)) completed += 1;
       else if (outcome === "skipped") skipped += 1;
     }
   }
@@ -465,7 +480,7 @@ export function projectProgressFor(tasks: Task[], history: HistoryEvent[], today
   const visibleTasks = tasks.filter((task) => task.status !== "archived");
   const deliverables = visibleTasks.filter((task) => !task.recurrence);
   const recurring = visibleTasks.filter((task) => task.recurrence);
-  const deliverableCompleted = deliverables.filter((task) => task.status === "completed").length;
+  const deliverableCompleted = deliverables.filter((task) => taskCompletionKind(task) !== null).length;
   const recurringWindowStart = addDays(today, -(Math.max(1, Math.floor(windowDays)) - 1));
   let recurringExpected = 0;
   let recurringCompleted = 0;
@@ -481,7 +496,7 @@ export function projectProgressFor(tasks: Task[], history: HistoryEvent[], today
       if (!occursOn(activeTask, date)) continue;
       recurringExpected += 1;
       const outcome = outcomesByTask.get(task.id)?.get(date) ?? null;
-      if (outcome === "completed") recurringCompleted += 1;
+      if (isCompletedOutcome(outcome)) recurringCompleted += 1;
       else if (outcome === "skipped") recurringSkipped += 1;
     }
   }
@@ -526,8 +541,8 @@ function completionTimestampFor(task: Task, history: HistoryEvent[], date: strin
 export function completedTasksForDate(tasks: Task[], history: HistoryEvent[], date: string, timezone = "Asia/Shanghai"): Task[] {
   return tasks
     .filter((task) => {
-      if (task.recurrence) return occurrenceOutcome(history, task.id, date) === "completed";
-      return task.status === "completed"
+      if (task.recurrence) return isCompletedOutcome(occurrenceOutcome(history, task.id, date));
+      return taskCompletionKind(task) !== null
         && Boolean(task.completedAt)
         && timestampDateInTimezone(task.completedAt!, timezone) === date;
     })

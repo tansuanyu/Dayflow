@@ -3,12 +3,14 @@
 
 import { CSSProperties, FormEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
-import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
+import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
 import { resolveDayflowDataTransport } from "./data-transport";
 
 type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
+type TaskAction = "complete" | "overcomplete" | "skip" | "reopen";
+type CompletionAction = Extract<TaskAction, "complete" | "overcomplete">;
 type TaskDraft = Pick<Task, "title" | "description" | "projectId" | "tags" | "priority" | "scheduledDate" | "dueDate" | "recurrence">;
 type AchievementDraft = Pick<Achievement, "name" | "condition" | "description" | "experience" | "icon" | "imagePath" | "status" | "achievedAt"> & { iconUpload?: string | null; imageUpload?: string | null };
 type PhotoDraft = Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude"> & { dataUrl: string; captureThought: string };
@@ -433,7 +435,7 @@ export default function Home() {
     }
   };
 
-  const performTaskAction = (task: Task, action: "complete" | "skip" | "reopen", date: string, completionNote?: string) =>
+  const performTaskAction = (task: Task, action: TaskAction, date: string, completionNote?: string) =>
     act(
       () =>
         executeData({
@@ -443,10 +445,10 @@ export default function Home() {
           occurrenceDate: task.recurrence ? date : undefined,
           completionNote,
         }),
-      action === "complete" ? "任务已完成" : action === "skip" ? "本次已跳过" : "任务已恢复",
+      action === "overcomplete" ? "任务已超量完成" : action === "complete" ? "任务已完成" : action === "skip" ? "本次已跳过" : "任务已恢复",
     );
-  const taskAction = (task: Task, action: "complete" | "skip" | "reopen", date = today) => {
-    if (action === "complete") {
+  const taskAction = (task: Task, action: TaskAction, date = today) => {
+    if (action === "complete" || action === "overcomplete") {
       setCompletion({ task, date });
       return;
     }
@@ -659,7 +661,7 @@ export default function Home() {
                         action,
                         occurrenceDate: today,
                       }).then(() => setSelected(new Set())),
-                    action === "complete" ? "已批量完成" : "已批量归档",
+                    action === "overcomplete" ? "已批量超量完成" : action === "complete" ? "已批量完成" : "已批量归档",
                   )
                 }
               />
@@ -957,8 +959,8 @@ export default function Home() {
           task={completion.task}
           date={completion.date}
           onClose={() => setCompletion(null)}
-          onConfirm={async (completionNote) => {
-            const done = await performTaskAction(completion.task, "complete", completion.date, completionNote);
+          onConfirm={async (completionNote, action) => {
+            const done = await performTaskAction(completion.task, action, completion.date, completionNote);
             if (done) setCompletion(null);
             return done;
           }}
@@ -1314,7 +1316,7 @@ function CoverTask({ task, meta, project, recurring }: { task: Task; meta: strin
   );
 }
 
-function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; onQuickAdd: (title: string) => Promise<boolean> }) {
+function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onQuickAdd: (title: string) => Promise<boolean> }) {
   const [quick, setQuick] = useState("");
   const [adding, setAdding] = useState(false);
   const active = state.tasks.filter((task) => task.status === "active");
@@ -1327,7 +1329,7 @@ function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppS
   const upcoming = active.filter((task) => !task.recurrence && [task.scheduledDate, task.dueDate].some((date) => date && date > today && date <= addDays(today, 7)) && !todayTasks.includes(task));
   const anytime = active.filter((task) => !task.recurrence && !task.scheduledDate && !task.dueDate);
   const completedToday = completedTasks.length;
-  const focusCount = overdue.length + recurringBacklogs.length + todayTasks.filter((task) => occurrenceOutcome(state.history, task.id, today) !== "completed").length;
+  const focusCount = overdue.length + recurringBacklogs.length + todayTasks.filter((task) => !isCompletedOutcome(occurrenceOutcome(state.history, task.id, today))).length;
   const overdueAttentionCount = overdue.length + recurringBacklogs.length;
 
   const quickSubmit = async (event: FormEvent) => {
@@ -1391,7 +1393,7 @@ function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppS
   );
 }
 
-function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction, backlogCounts, empty }: { title: string; note: string; tone: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; backlogCounts?: Map<string, number>; empty?: string }) {
+function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction, backlogCounts, empty }: { title: string; note: string; tone: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCounts?: Map<string, number>; empty?: string }) {
   return (
     <section className={cn("panel task-section", tone)}>
       <div className="section-head">
@@ -1416,7 +1418,7 @@ function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction,
   );
 }
 
-function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { items: { task: Task; backlog: RecurrenceBacklog }[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
+function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { items: { task: Task; backlog: RecurrenceBacklog }[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <section className="panel task-section recurrence-backlog">
@@ -1486,18 +1488,19 @@ function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { i
   );
 }
 
-function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable, selected, onSelect }: { task: Task; state: AppState; date: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; backlogCount?: number; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
+function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable, selected, onSelect }: { task: Task; state: AppState; date: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCount?: number; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
   const project = state.projects.find((item) => item.id === task.projectId);
-  const outcome = task.recurrence ? occurrenceOutcome(state.history, task.id, date) : task.status === "completed" ? "completed" : null;
-  const completed = outcome === "completed";
+  const outcome = task.recurrence ? occurrenceOutcome(state.history, task.id, date) : taskCompletionKind(task);
+  const completed = isCompletedOutcome(outcome);
+  const overcompleted = outcome === "overcompleted";
   const skipped = outcome === "skipped";
   const actionable = task.status !== "archived" && (!task.recurrence || occursOn(task, date) || outcome !== null);
   const completionNote = completionNoteFor(task, state.history, date);
   return (
-    <article className={cn("task-row", outcome && "done", skipped && "skipped", selectable && selected && "selected")}>
+    <article className={cn("task-row", outcome && "done", skipped && "skipped", overcompleted && "overcompleted", selectable && selected && "selected")}>
       {selectable && <input type="checkbox" checked={selected} onChange={onSelect} aria-label={`选择 ${task.title}`} />}
-      <button className={cn("check", completed && "checked", skipped && "skipped")} disabled={!actionable} onClick={() => onAction(task, outcome ? "reopen" : "complete", date)} aria-label={!actionable ? "当前日期不可处理此任务" : skipped ? "恢复已跳过任务" : completed ? "恢复已完成任务" : "完成任务"}>
-        {completed ? "✓" : skipped ? "×" : ""}
+      <button className={cn("check", completed && "checked", overcompleted && "overcompleted", skipped && "skipped")} disabled={!actionable} onClick={() => onAction(task, outcome ? "reopen" : "complete", date)} aria-label={!actionable ? "当前日期不可处理此任务" : skipped ? "恢复已跳过任务" : overcompleted ? "恢复超量完成任务" : completed ? "恢复已完成任务" : "完成任务"}>
+        {overcompleted ? "★" : completed ? "✓" : skipped ? "×" : ""}
       </button>
       <div className="task-main" onClick={() => onEdit(task)}>
         <div className="task-title-line">
@@ -1521,7 +1524,7 @@ function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable
         </div>
         {completionNote && (
           <p className="completion-note">
-            <span>完成说明</span>
+            <span>{overcompleted ? "★ 超量完成说明" : "完成说明"}</span>
             {completionNote}
           </p>
         )}
@@ -1567,7 +1570,7 @@ function CompactSection({ title, tasks, state, onEdit }: { title: string; tasks:
   );
 }
 
-function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
+function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const visibleTasks = expanded ? tasks : tasks.slice(0, 5);
   return (
@@ -1614,13 +1617,22 @@ function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task
   );
 }
 
-function TasksView({ state, today, initialProject, selected, setSelected, onEdit, onAction, onBatch }: { state: AppState; today: string; initialProject: string; selected: Set<string>; setSelected: (next: Set<string>) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void; onBatch: (action: "complete" | "archive") => void }) {
+function TasksView({ state, today, initialProject, selected, setSelected, onEdit, onAction, onBatch }: { state: AppState; today: string; initialProject: string; selected: Set<string>; setSelected: (next: Set<string>) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onBatch: (action: "complete" | "overcomplete" | "archive") => void }) {
   const [query, setQuery] = useState("");
   const [project, setProject] = useState(initialProject);
   const [priority, setPriority] = useState("");
   const [status, setStatus] = useState("active");
   const [sort, setSort] = useState("date");
-  const tasks = useMemo(() => state.tasks.filter((task) => (!query || `${task.title} ${task.description} ${task.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase())) && taskMatchesProjectFilter(task, project) && (!priority || task.priority === priority) && (!status || task.status === status)).sort((a, b) => (sort === "priority" ? ["urgent", "high", "medium", "low"].indexOf(a.priority) - ["urgent", "high", "medium", "low"].indexOf(b.priority) : (a.scheduledDate || a.dueDate || "9999").localeCompare(b.scheduledDate || b.dueDate || "9999"))), [state.tasks, query, project, priority, status, sort]);
+  const tasks = useMemo(() => state.tasks.filter((task) => {
+    const matchesStatus = !status
+      || (status === "overcompleted" ? taskCompletionKind(task) === "overcompleted"
+        : status === "completed" ? taskCompletionKind(task) === "completed"
+          : task.status === status);
+    return (!query || `${task.title} ${task.description} ${task.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase()))
+      && taskMatchesProjectFilter(task, project)
+      && (!priority || task.priority === priority)
+      && matchesStatus;
+  }).sort((a, b) => (sort === "priority" ? ["urgent", "high", "medium", "low"].indexOf(a.priority) - ["urgent", "high", "medium", "low"].indexOf(b.priority) : (a.scheduledDate || a.dueDate || "9999").localeCompare(b.scheduledDate || b.dueDate || "9999"))), [state.tasks, query, project, priority, status, sort]);
   const selectedTasks = state.tasks.filter((task) => selected.has(task.id));
   const canCompleteSelection = selectedTasks.length > 0 && selectedTasks.every((task) => task.status === "active" && (!task.recurrence || (occursOn(task, today) && occurrenceOutcome(state.history, task.id, today) === null)));
   const toggle = (id: string) => {
@@ -1656,6 +1668,7 @@ function TasksView({ state, today, initialProject, selected, setSelected, onEdit
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="active">进行中</option>
           <option value="completed">已完成</option>
+          <option value="overcompleted">超量完成</option>
           <option value="archived">已归档</option>
           <option value="">全部状态</option>
         </select>
@@ -1669,6 +1682,9 @@ function TasksView({ state, today, initialProject, selected, setSelected, onEdit
           <strong>已选择 {selected.size} 项</strong>
           <button disabled={!canCompleteSelection} title={canCompleteSelection ? undefined : "所选任务包含今天不可完成的周期、已完成或已归档任务"} onClick={() => onBatch("complete")}>
             标记完成
+          </button>
+          <button disabled={!canCompleteSelection} title={canCompleteSelection ? undefined : "所选任务包含今天不可完成的周期、已完成或已归档任务"} onClick={() => onBatch("overcomplete")}>
+            ★ 超量完成
           </button>
           <button onClick={() => onBatch("archive")}>归档</button>
           <button onClick={() => setSelected(new Set())}>取消选择</button>
@@ -1720,7 +1736,7 @@ function calendarTagsFor(tasks: Task[]): { label: string; priority: Task["priori
   return tags;
 }
 
-function CalendarView({ state, today, onEdit, onAction }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: "complete" | "skip" | "reopen", date?: string) => void }) {
+function CalendarView({ state, today, onEdit, onAction }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [month, setMonth] = useState(today.slice(0, 7) + "-01");
   const [selectedDate, setSelectedDate] = useState(today);
   const first = new Date(`${month}T00:00:00Z`);
@@ -3925,13 +3941,14 @@ function FirstRunGuide({ onComplete }: { onComplete: () => Promise<void> }) {
   );
 }
 
-function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date: string; onClose: () => void; onConfirm: (completionNote: string) => Promise<boolean> }) {
+function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date: string; onClose: () => void; onConfirm: (completionNote: string, action: CompletionAction) => Promise<boolean> }) {
   const [completionNote, setCompletionNote] = useState("");
+  const [action, setAction] = useState<CompletionAction>("complete");
   const [saving, setSaving] = useState(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
-    if (!(await onConfirm(completionNote.trim()))) setSaving(false);
+    if (!(await onConfirm(completionNote.trim(), action))) setSaving(false);
   };
   return (
     <div className="overlay completion-overlay" onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}>
@@ -3946,6 +3963,18 @@ function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date
           </button>
         </div>
         <p className="completion-context">{task.recurrence ? "记录这次推进到了哪里，方便下一周期继续。" : "记录交付结果、结论或后续事项，之后查看任务时仍能看到。"}</p>
+        <div className="completion-kind" role="group" aria-label="完成状态">
+          <button type="button" className={action === "complete" ? "active" : ""} disabled={saving} onClick={() => setAction("complete")}>
+            <span>✓</span>
+            <strong>完成</strong>
+            <small>按计划完成任务</small>
+          </button>
+          <button type="button" className={action === "overcomplete" ? "active overcomplete" : "overcomplete"} disabled={saving} onClick={() => setAction("overcomplete")}>
+            <span>★</span>
+            <strong>超量完成</strong>
+            <small>成果超过原计划</small>
+          </button>
+        </div>
         <label className="field">
           <span>完成说明（可选）</span>
           <textarea autoFocus rows={5} maxLength={1000} value={completionNote} onChange={(event) => setCompletionNote(event.target.value)} placeholder={task.recurrence ? "例如：本阶段完成初稿，下一次继续补充数据…" : "例如：已交付最终文件，确认无需继续跟进…"} />
@@ -3955,8 +3984,8 @@ function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date
           <button type="button" className="secondary" disabled={saving} onClick={onClose}>
             取消
           </button>
-          <button className="primary" disabled={saving}>
-            {saving ? "正在保存…" : completionNote.trim() ? "保存说明并完成" : "直接完成"}
+          <button className={cn("primary", action === "overcomplete" && "overcomplete-confirm")} disabled={saving}>
+            {saving ? "正在保存…" : action === "overcomplete" ? (completionNote.trim() ? "保存并标记超量完成" : "标记超量完成") : completionNote.trim() ? "保存说明并完成" : "直接完成"}
           </button>
         </div>
       </form>

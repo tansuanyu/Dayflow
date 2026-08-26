@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Achievement, achievementLevelForExperience, achievementRarityForExperience, compareAchievements, completedCountForDate, completedTasksForDate, completionNoteFor, defaultMissedPolicyFor, experienceThresholdForLevel, HistoryEvent, isoDate, missedPolicyFor, NO_PROJECT_FILTER, occursOn, projectProgressFor, recurrenceBacklogFor, recurrenceBacklogItemsFor, recurrenceProgressFor, settingsDocumentSchema, taskAppearsOn, taskIsOverdue, taskMatchesProjectFilter, taskNeedsAttentionOn, Task } from "../shared/model";
+import { Achievement, achievementLevelForExperience, achievementRarityForExperience, compareAchievements, completedCountForDate, completedTasksForDate, completionNoteFor, defaultMissedPolicyFor, experienceThresholdForLevel, HistoryEvent, isoDate, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, projectProgressFor, recurrenceBacklogFor, recurrenceBacklogItemsFor, recurrenceProgressFor, settingsDocumentSchema, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, taskNeedsAttentionOn, Task } from "../shared/model";
 
 const base: Task = {
   id: "task_test",
@@ -10,6 +10,7 @@ const base: Task = {
   tags: [],
   priority: "medium",
   status: "active",
+  completionKind: null,
   scheduledDate: null,
   dueDate: null,
   recurrence: null,
@@ -145,6 +146,23 @@ test("项目交付进度排除周期任务", () => {
   assert.equal(progress.deliverableCompleted, 1);
   assert.equal(progress.deliverableRate, 50);
   assert.equal(progress.recurringTasks, 1);
+});
+
+test("超量完成按完成计入普通任务与周期统计并保留独立结果", () => {
+  const ordinary: Task = { ...base, id: "task_overcompleted", status: "completed", completionKind: "overcompleted", completedAt: "2026-07-25T01:00:00.000Z" };
+  const recurring: Task = { ...base, id: "task_cycle_overcompleted", recurrence: { type: "daily", interval: 1, startDate: "2026-07-25", endDate: null, weekdays: [], monthDay: null } };
+  const history: HistoryEvent[] = [{
+    id: "evt_cycle_overcompleted",
+    taskId: recurring.id,
+    action: "completed",
+    occurrenceDate: "2026-07-25",
+    at: "2026-07-25T02:00:00.000Z",
+    details: { completionKind: "overcompleted" },
+  }];
+  assert.equal(taskCompletionKind(ordinary), "overcompleted");
+  assert.equal(occurrenceOutcome(history, recurring.id, "2026-07-25"), "overcompleted");
+  assert.equal(completedCountForDate([ordinary, recurring], history, "2026-07-25"), 2);
+  assert.equal(projectProgressFor([ordinary, recurring], history, "2026-07-25").recurringCompleted, 1);
 });
 
 test("纯周期项目显示持续型项目并统计最近 30 天执行率", () => {

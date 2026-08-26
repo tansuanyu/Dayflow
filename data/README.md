@@ -106,6 +106,7 @@ tasks:
 | `tags` | 字符串数组，每项 1–32 字符 | 不含 `#` 前缀，例如 `[工作, 会议]` |
 | `priority` | `low` / `medium` / `high` / `urgent` | 低、中、高、紧急 |
 | `status` | `active` / `completed` / `archived` | 周期任务只能使用 `active` 或 `archived` |
+| `completionKind` | `completed` / `overcompleted` / `null` | 普通任务的完成类型；旧的已完成任务缺省时按 `completed` 处理，进行中任务为 `null` |
 | `scheduledDate` | 日期或 `null` | 计划处理日期，不等同于硬截止日期 |
 | `dueDate` | 日期或 `null` | 最晚完成日期；进行中的任务会在开始处理后每天显示到该日（包含当天），该日期未过时不算遗留 |
 | `recurrence` | 周期对象或 `null` | `null` 表示普通任务 |
@@ -126,6 +127,16 @@ tasks:
 
 ```yaml
 status: completed
+completionKind: completed
+completedAt: 2026-07-22T09:15:00.000Z
+updatedAt: 2026-07-22T09:15:00.000Z
+```
+
+超量完成普通任务时，`status` 仍表示生命周期已经完成，并用独立类型区分：
+
+```yaml
+status: completed
+completionKind: overcompleted
 completedAt: 2026-07-22T09:15:00.000Z
 updatedAt: 2026-07-22T09:15:00.000Z
 ```
@@ -134,11 +145,12 @@ updatedAt: 2026-07-22T09:15:00.000Z
 
 ```yaml
 status: active
+completionKind: null
 completedAt: null
 updatedAt: 2026-07-22T09:20:00.000Z
 ```
 
-优先使用 `complete` 和 `reopen` 命令，不要只改 `history.yaml`。
+优先使用 `complete`、`overcomplete` 和 `reopen` 命令，不要只改 `history.yaml`。
 
 ### 4.4 周期规则
 
@@ -203,7 +215,7 @@ recurrence:
 
 周规则的 `weekdays: []` 会退回使用 `startDate` 对应的星期。月规则的 `monthDay: null` 会退回使用 `startDate` 的日号。为了清晰，Agent 应尽量显式填写。
 
-“周期统计”页面从 `startDate` 逐日计算到当天；如果 `endDate` 更早，则计算到 `endDate`，并包含结束当天。只有按规则实际发生的实例进入分母，`completed` 计入完成数，`skipped` 不计为完成，最后一个事件是 `reopened` 的实例恢复为未完成。统计数据由任务规则和历史事件动态计算，不要写入新的汇总字段。
+“周期统计”页面从 `startDate` 逐日计算到当天；如果 `endDate` 更早，则计算到 `endDate`，并包含结束当天。只有按规则实际发生的实例进入分母，普通完成和 `details.completionKind: overcompleted` 的超量完成都计入完成数，`skipped` 不计为完成，最后一个事件是 `reopened` 的实例恢复为未完成。统计数据由任务规则和历史事件动态计算，不要写入新的汇总字段。
 
 周期实例过期后的提醒策略：
 
@@ -296,6 +308,7 @@ events:
 允许的 `action`：
 
 - `completed`：完成普通任务或某个周期实例；可在 `details.completionNote` 保存最多 1000 字符的完成说明。
+  超量完成仍追加 `completed` 事件，并在 `details.completionKind` 写入 `overcompleted`；普通完成可省略或写入 `completed`。
 - `skipped`：跳过某个周期实例。
 - `reopened`：取消完成或取消跳过。
 - `created`：任务创建记录。
@@ -370,11 +383,12 @@ npm run task -- update --id task_xxx --project null --scheduled null --due null 
 
 ```bash
 npm run task -- complete --id task_xxx --date 2026-07-22 --note "已交付初稿，等待评审" --json
+npm run task -- overcomplete --id task_xxx --date 2026-07-22 --note "额外交付测试报告" --json
 npm run task -- skip --id task_xxx --date 2026-07-22 --json
 npm run task -- reopen --id task_xxx --date 2026-07-22 --json
 ```
 
-`--note` 可省略。普通任务的说明表示最终结果；周期任务必须同时确认正确的 `--date`，说明只属于该日期的周期实例。不要把完成说明写进任务的 `description`，也不要修改旧的历史事件；重新完成时追加新的 `completed` 事件。
+`--note` 可省略。`overcomplete` 表示超量完成，统计时仍计入完成。普通任务的说明表示最终结果；周期任务必须同时确认正确的 `--date`，说明只属于该日期的周期实例。不要把完成说明写进任务的 `description`，也不要修改旧的历史事件；重新完成时追加新的 `completed` 事件。
 
 对周期任务，`--date` 是实例日期，必须明确提供；对普通任务可以省略。
 

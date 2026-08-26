@@ -44,7 +44,17 @@ test("SQLite 仓储创建、更新、完成和恢复普通任务", async () => {
     assert.equal(completionNoteFor(completed, state.history, "2026-08-25"), "事务完成说明");
 
     await fixture.store.taskAction(created.id, "reopen", undefined, state.version);
-    assert.equal(fixture.store.getState().tasks.find((task) => task.id === created.id)?.status, "active");
+    state = fixture.store.getState();
+    assert.equal(state.tasks.find((task) => task.id === created.id)?.status, "active");
+    assert.equal(state.tasks.find((task) => task.id === created.id)?.completionKind, null);
+    await fixture.store.taskAction(created.id, "overcomplete", undefined, state.version, "额外交付验收材料");
+    state = fixture.store.getState();
+    const overcompleted = state.tasks.find((task) => task.id === created.id)!;
+    assert.equal(overcompleted.status, "completed");
+    assert.equal(overcompleted.completionKind, "overcompleted");
+    assert.equal(completionNoteFor(overcompleted, state.history, "2026-08-25"), "额外交付验收材料");
+    assert.equal(state.history.at(-1)?.details?.completionKind, "overcompleted");
+    await fixture.store.taskAction(created.id, "reopen", undefined, state.version);
     await assert.rejects(() => fixture.store.updateTask(created.id, { priority: "low" }, initial.version), ConflictError);
   } finally {
     await dispose(fixture);
@@ -71,7 +81,15 @@ test("SQLite 仓储按实例追加周期完成、跳过和恢复事件", async (
     state = fixture.store.getState();
     assert.equal(occurrenceOutcome(state.history, task.id, "2026-08-25"), null);
     await fixture.store.taskAction(task.id, "skip", "2026-08-25", state.version);
-    assert.equal(occurrenceOutcome(fixture.store.getState().history, task.id, "2026-08-25"), "skipped");
+    state = fixture.store.getState();
+    assert.equal(occurrenceOutcome(state.history, task.id, "2026-08-25"), "skipped");
+    await fixture.store.taskAction(task.id, "reopen", "2026-08-25", state.version);
+    state = fixture.store.getState();
+    await fixture.store.taskAction(task.id, "overcomplete", "2026-08-25", state.version, "超过周期目标");
+    state = fixture.store.getState();
+    assert.equal(occurrenceOutcome(state.history, task.id, "2026-08-25"), "overcompleted");
+    assert.equal(state.history.at(-1)?.details?.completionKind, "overcompleted");
+    assert.equal(completionNoteFor(task, state.history, "2026-08-25"), "超过周期目标");
   } finally {
     await dispose(fixture);
   }

@@ -11,6 +11,13 @@ test("calendar recurring progress keeps an empty track when all outcomes are ski
     visible: true,
   });
   assert.equal(calendarRecurringProgress([null, null]).visible, false);
+  assert.deepEqual(calendarRecurringProgress(["completed", "overcompleted", "skipped"]), {
+    total: 3,
+    completed: 2,
+    skipped: 1,
+    rate: 67,
+    visible: true,
+  });
 });
 
 test("农历节日优先于普通农历日期显示", () => {
