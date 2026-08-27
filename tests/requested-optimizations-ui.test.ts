@@ -25,6 +25,14 @@ test("图片页提供批量删除和完成导入确认入口", async () => {
   assert.match(page, /jobs\.find\(\(job\) => !job\.acknowledged\)/);
 });
 
+test("图片页提供时间正倒序切换并在切换时重置虚拟列表", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /时间从先到后/);
+  assert.match(page, /时间从后到先/);
+  assert.match(page, /photosByCapturedAt\([\s\S]*sortDirection\)/);
+  assert.match(page, /resetKey=\{`\$\{category\}:\$\{sortDirection\}`\}/);
+});
+
 test("设置页提供启动封面与密码确认频率并支持托盘恢复锁定", async () => {
   const [page, main, preload] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),

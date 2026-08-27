@@ -2,11 +2,11 @@
 /* eslint-disable @next/next/no-img-element -- achievement images are local user uploads served by Electron's private asset protocol */
 
 import { CSSProperties, FormEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useVirtualizer, useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
-import { photosByCapturedAt } from "@/shared/photo-sort";
+import { photosByCapturedAt, type PhotoSortDirection } from "@/shared/photo-sort";
 import { resolveDayflowDataTransport } from "./data-transport";
 import { PhotoMap } from "./photo-map";
 
@@ -190,19 +190,36 @@ function WindowedGrid<T>({ items, className, minimumColumnWidth, gap, rowHeight,
   const { columns } = useGridColumns(containerRef, minimumColumnWidth, gap);
   const [scrollMargin, setScrollMargin] = useState(0);
   const rowCount = Math.ceil(items.length / columns);
-  const virtualizer = useWindowVirtualizer({
+  // The desktop shell scrolls inside `.main` so its scrollbar starts below the native title bar.
+  // Listen to that real scroll element instead of `window`, otherwise rows never refresh while scrolling.
+  // The virtualizer deliberately owns mutable scroll measurements outside React's memoization model.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
     count: rowCount,
+    getScrollElement: () => containerRef.current?.closest<HTMLElement>(".main") ?? null,
     estimateSize: () => rowHeight + gap,
     overscan: 4,
     scrollMargin,
   });
   const previousResetKey = useRef(resetKey);
   useEffect(() => {
-    const measure = () => setScrollMargin((containerRef.current?.getBoundingClientRect().top || 0) + window.scrollY);
+    const container = containerRef.current;
+    const scrollElement = container?.closest<HTMLElement>(".main");
+    if (!container || !scrollElement) return;
+    const measure = () => {
+      const nextMargin = container.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop;
+      setScrollMargin((current) => current === nextMargin ? current : nextMargin);
+    };
     measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    if (container.parentElement) observer.observe(container.parentElement);
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [columns, items.length]);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [columns, items.length, resetKey]);
   useEffect(() => virtualizer.measure(), [columns, rowHeight, virtualizer]);
   useEffect(() => {
     if (previousResetKey.current !== resetKey) {
@@ -2029,13 +2046,14 @@ const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOp
 function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
+  const [sortDirection, setSortDirection] = useState<PhotoSortDirection>("asc");
   const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selectedPhotos, setSelectedPhotos] = useState<Set<string>>(new Set());
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deletingPhotos, setDeletingPhotos] = useState(false);
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
-  const visible = useMemo(() => photosByCapturedAt(photos.filter((photo) => category === "全部" || photo.category === category)), [category, photos]);
+  const visible = useMemo(() => photosByCapturedAt(photos.filter((photo) => category === "全部" || photo.category === category), sortDirection), [category, photos, sortDirection]);
   const reflectionCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const reflection of reflections) counts.set(reflection.photoId, (counts.get(reflection.photoId) || 0) + 1);
@@ -2083,6 +2101,13 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           <p>EXIF 会自动填充拍摄时间与 GPS；地图只在本机按坐标绘制，不会上传位置。</p>
         </div>
         <div className="photo-toolbar-actions">
+          <button
+            className="secondary photo-sort-toggle"
+            title={`点击切换为时间从${sortDirection === "asc" ? "后到先" : "先到后"}`}
+            onClick={() => setSortDirection((current) => current === "asc" ? "desc" : "asc")}
+          >
+            {sortDirection === "asc" ? "↑ 时间从先到后" : "↓ 时间从后到先"}
+          </button>
           <button className="secondary" disabled={!photos.length} onClick={() => {
             if (selecting) leaveSelection();
             else {
@@ -2171,7 +2196,7 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           minimumColumnWidth={235}
           gap={18}
           rowHeight={282}
-          resetKey={category}
+          resetKey={`${category}:${sortDirection}`}
           getKey={(photo) => photo.id}
           renderItem={(photo) => <PhotoGridCard photo={photo} reflectionCount={reflectionCounts.get(photo.id) || 0} onOpen={onOpen} selectable={selecting} selected={selectedPhotos.has(photo.id)} onSelect={() => togglePhoto(photo.id)} />}
         />

@@ -24,7 +24,7 @@ function photo(id: string, name: string, capturedAt: string | null): Photo {
   };
 }
 
-test("图片总览按拍摄时间正序排列，同时间及无时间图片按名称排列", () => {
+test("图片总览可切换拍摄时间正倒序且无时间图片始终在末尾", () => {
   const source = [
     photo("photo_5", "无时间10", null),
     photo("photo_3", "同刻乙", "2026-08-20T10:00:00.000Z"),
@@ -34,5 +34,6 @@ test("图片总览按拍摄时间正序排列，同时间及无时间图片按�
   ];
 
   assert.deepEqual(photosByCapturedAt(source).map((item) => item.id), ["photo_1", "photo_2", "photo_3", "photo_4", "photo_5"]);
+  assert.deepEqual(photosByCapturedAt(source, "desc").map((item) => item.id), ["photo_2", "photo_3", "photo_1", "photo_4", "photo_5"]);
   assert.deepEqual(source.map((item) => item.id), ["photo_5", "photo_3", "photo_1", "photo_4", "photo_2"]);
 });

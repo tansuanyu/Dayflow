@@ -241,6 +241,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .achievement-sort select { max-width: 155px; padding: 6px 24px 6px 7px; border: 0; background: #f4f7f6; color: var(--ink); outline: 0; font-size: 12px; cursor: pointer; }
 
 .photo-toolbar { display: grid; grid-template-columns: minmax(280px, 1fr) auto; align-items: end; gap: 18px 24px; padding: 23px 25px; }
+.photo-sort-toggle { white-space: nowrap; }
 .photo-toolbar h2 { margin: 5px 0 7px; font-size: 22px; }.photo-toolbar p:last-child { margin: 0; color: var(--muted); font-size: 12px; }
 .photo-category-filters { display: flex; grid-column: 1 / -1; flex-wrap: wrap; justify-content: flex-start; gap: 7px; padding-top: 14px; border-top: 1px solid var(--line); }.photo-category-filters button { padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; background: white; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; }.photo-category-filters button.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
 .virtual-grid-canvas { position: relative; width: 100%; }.virtual-grid-row { position: absolute; top: 0; left: 0; display: grid; width: 100%; will-change: transform; }.virtual-grid-cell { min-width: 0; height: 100%; }.asset-preview { opacity: 0; transition: opacity .14s ease; }.asset-preview.is-loaded { opacity: 1; }
