@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 const require = createRequire(import.meta.url);
 const appLock = require("../desktop/app-lock.cjs");
 
 test("应用密码只保存 scrypt 凭据并可校验和移除", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-app-lock-"));
+  const root = await createTemporaryDirectory("dayflow-app-lock-");
   const filename = path.join(root, "lock.json");
   assert.equal(appLock.hasPassword(filename), false);
   assert.equal(appLock.setPassword(filename, "safe-pass-123"), true);
@@ -27,7 +27,7 @@ test("应用密码只保存 scrypt 凭据并可校验和移除", async () => {
 });
 
 test("无效长度和损坏凭据不会形成无法解除的锁定", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-app-lock-invalid-"));
+  const root = await createTemporaryDirectory("dayflow-app-lock-invalid-");
   const filename = path.join(root, "lock.json");
   assert.throws(() => appLock.setPassword(filename, "123"), /至少需要 4 个字符/);
   await writeFile(filename, "{broken", "utf8");

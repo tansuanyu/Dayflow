@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { cp, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 const sourceData = path.resolve("data");
-const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-store-"));
+const temporaryRoot = await createTemporaryDirectory("dayflow-store-");
 const temporaryData = path.join(temporaryRoot, "data");
 await cp(sourceData, temporaryData, { recursive: true, filter: (source) => !source.includes("backups") });
 process.env.DAYFLOW_DATA_DIR = temporaryData;

@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openDayflowDatabase } from "../server/database/database";
 import { activateSqliteRuntime, resolveRuntimeStorage, runtimeStorageConfigFilename } from "../server/runtime-storage";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 test("运行时存储默认使用 YAML，并可在数据库存在后原子激活 SQLite marker", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "dayflow-runtime-storage-"));
+  const dataDir = await createTemporaryDirectory("dayflow-runtime-storage-");
   const initial = await resolveRuntimeStorage({ dataDir, environment: {} });
   assert.equal(initial.engine, "yaml");
   assert.equal(initial.source, "default");
@@ -28,7 +28,7 @@ test("运行时存储默认使用 YAML，并可在数据库存在后原子激活
 });
 
 test("运行时存储拒绝损坏 marker 和未知环境配置", async () => {
-  const dataDir = await mkdtemp(path.join(os.tmpdir(), "dayflow-runtime-invalid-"));
+  const dataDir = await createTemporaryDirectory("dayflow-runtime-invalid-");
   await writeFile(path.join(dataDir, runtimeStorageConfigFilename), "not-json", "utf8");
   await assert.rejects(() => resolveRuntimeStorage({ dataDir, environment: {} }));
   await assert.rejects(() => resolveRuntimeStorage({ dataDir, environment: { DAYFLOW_STORAGE: "postgres" } }));

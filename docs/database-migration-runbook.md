@@ -5,7 +5,7 @@
 ## 安全边界
 
 - 正式迁移前关闭 Dayflow 桌面窗口和所有 Agent 写入进程。
-- `db:migrate:check` 只读取活动 YAML，并在系统临时目录演练导入，不会切换数据源。
+- `db:migrate:check` 只读取活动 YAML，并在系统临时目录创建 `dayflow-migration-readiness-*` 隔离目录演练导入，不会切换数据源；脚本会在 `finally` 中关闭数据库并递归清理该目录。
 - `db:migrate:activate` 会先创建完整 YAML 安全快照，再生成 SQLite，最终原子写入 `data/storage.json` 激活标记。
 - 旧 YAML 在首个稳定版本内保留，不自动删除。
 - 激活后不要再直接编辑 YAML；Agent CLI 会根据 `storage.json` 自动改读 SQLite。

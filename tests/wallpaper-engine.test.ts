@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import wallpaperEngine from "../desktop/wallpaper-engine.cjs";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 test("Wallpaper Engine project.json 不能引用项目目录之外的文件", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-wallpaper-"));
+  const root = await createTemporaryDirectory("dayflow-wallpaper-");
   const projectRoot = path.join(root, "project");
   await mkdir(projectRoot);
   const outside = path.join(root, "private.mp4");
@@ -18,7 +18,7 @@ test("Wallpaper Engine project.json 不能引用项目目录之外的文件", as
 });
 
 test("Wallpaper Engine project.json 可以引用项目内部媒体", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-wallpaper-"));
+  const root = await createTemporaryDirectory("dayflow-wallpaper-");
   const media = path.join(root, "video.mp4");
   const projectFile = path.join(root, "project.json");
   await writeFile(media, "", "utf8");
@@ -28,7 +28,7 @@ test("Wallpaper Engine project.json 可以引用项目内部媒体", async () =>
 });
 
 async function createMultiScreenConfig(selectedwallpapers: Record<string, { file: string }>) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-wallpaper-config-"));
+  const root = await createTemporaryDirectory("dayflow-wallpaper-config-");
   const executable = path.join(root, "wallpaper64.exe");
   await writeFile(executable, "", "utf8");
   await writeFile(path.join(root, "config.json"), JSON.stringify({
@@ -38,7 +38,7 @@ async function createMultiScreenConfig(selectedwallpapers: Record<string, { file
 }
 
 test("多屏壁纸会跳过不可直读的屏幕并选择后续可播放文件", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-wallpaper-media-"));
+  const root = await createTemporaryDirectory("dayflow-wallpaper-media-");
   const scene = path.join(root, "scene.pkg");
   const video = path.join(root, "video.mp4");
   await writeFile(scene, "scene", "utf8");
@@ -52,7 +52,7 @@ test("多屏壁纸会跳过不可直读的屏幕并选择后续可播放文件",
 });
 
 test("多个屏幕都可直读时按显示器编号顺序选择", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "dayflow-wallpaper-order-"));
+  const root = await createTemporaryDirectory("dayflow-wallpaper-order-");
   const first = path.join(root, "first.mp4");
   const second = path.join(root, "second.png");
   await writeFile(first, "first", "utf8");

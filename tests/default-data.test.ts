@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp } from "node:fs/promises";
-import os from "node:os";
+import { cp } from "node:fs/promises";
 import path from "node:path";
 import { createStore } from "../server/store";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 test("安装初始数据为空并使用默认渐变背景", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-default-data-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-default-data-");
   const dataDir = path.join(temporaryRoot, "data");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
   const store = await createStore({ dataDir, watchFiles: false });

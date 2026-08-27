@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import runtimeSupport from "../desktop/runtime-support.cjs";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 test("日志达到限制后轮转并保留最新内容", async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "dayflow-log-"));
+  const directory = await createTemporaryDirectory("dayflow-log-");
   const filename = path.join(directory, "dayflow.log");
   await writeFile(filename, "12345678", "utf8");
 

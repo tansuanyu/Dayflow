@@ -2,15 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdtemp } from "node:fs/promises";
-import os from "node:os";
+import { cp } from "node:fs/promises";
 import path from "node:path";
 import { createDesktopDataService } from "../desktop/data-ipc";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 const execFileAsync = promisify(execFile);
 
 test("迁移脚本激活 marker 后 Agent CLI 与桌面端读取同一 SQLite 数据库", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-sqlite-cli-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-sqlite-cli-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });

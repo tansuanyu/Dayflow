@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, cp, lstat, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { access, cp, lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createDesktopDataService, errorCode } from "../desktop/data-ipc";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 async function isolatedService() {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-ipc-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-ipc-");
   const dataDir = path.join(temporaryRoot, "data");
   await cp(path.resolve("data"), dataDir, { recursive: true, filter: (source) => !source.includes("backups") });
   return createDesktopDataService({ dataDir, watchFiles: false });
@@ -79,7 +79,7 @@ test("IPC 拒绝伪造扩展名或损坏的图片内容", async () => {
 });
 
 test("成就展示图与图标使用不同的中心裁剪缩略图", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-thumbnail-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-thumbnail-");
   const dataDir = path.join(temporaryRoot, "data");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
   const thumbnailKinds: string[] = [];
@@ -114,7 +114,7 @@ test("成就展示图与图标使用不同的中心裁剪缩略图", async () =>
 });
 
 test("SQLite 批量目录导入提取元数据并可暂停续传和删除", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-batch-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-photo-batch-");
   const dataDir = path.join(temporaryRoot, "data");
   const sourceDir = path.join(temporaryRoot, "source", "nested");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -166,7 +166,7 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
 });
 
 test("SQLite 批量目录导入可取消剩余队列并保留已经导入的照片", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-batch-cancel-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-photo-batch-cancel-");
   const dataDir = path.join(temporaryRoot, "data");
   const sourceDir = path.join(temporaryRoot, "source");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -200,7 +200,7 @@ test("SQLite 批量目录导入可取消剩余队列并保留已经导入的照�
 });
 
 test("SQLite 目录导入按真实签名识别扩展名错误的本地图片", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-photo-signature-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-photo-signature-");
   const dataDir = path.join(temporaryRoot, "data");
   const sourceDir = path.join(temporaryRoot, "source");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -230,7 +230,7 @@ test("SQLite 目录导入按真实签名识别扩展名错误的本地图片", a
 });
 
 test("完整备份复制 YAML 与上传资源，但不嵌套缓存和滚动备份", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-full-backup-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-full-backup-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -256,7 +256,7 @@ test("完整备份复制 YAML 与上传资源，但不嵌套缓存和滚动备�
 });
 
 test("完整备份可以读取 Junction 数据根目录但仍复制实际内容", { skip: process.platform !== "win32" }, async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-junction-backup-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-junction-backup-");
   const sourceDataDir = path.join(temporaryRoot, "source-data");
   const linkedDataDir = path.join(temporaryRoot, "linked-data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
@@ -274,7 +274,7 @@ test("完整备份可以读取 Junction 数据根目录但仍复制实际内容"
 });
 
 test("完整快照始终只保留最新 5 份", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-backup-retention-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-backup-retention-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -297,7 +297,7 @@ test("完整快照始终只保留最新 5 份", async () => {
 });
 
 test("恢复完整快照会替换数据并先保存当前状态", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-backup-restore-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-backup-restore-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -319,7 +319,7 @@ test("恢复完整快照会替换数据并先保存当前状态", async () => {
 });
 
 test("损坏的完整快照会被标记并拒绝恢复", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-backup-invalid-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-backup-invalid-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
@@ -339,7 +339,7 @@ test("损坏的完整快照会被标记并拒绝恢复", async () => {
 });
 
 test("SQLite 模式首次迁移先备份 YAML，并支持数据库与上传资源的完整恢复", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-sqlite-ipc-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-sqlite-ipc-");
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });

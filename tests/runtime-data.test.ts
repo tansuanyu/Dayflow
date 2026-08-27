@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createTemporaryDirectory } from "./temporary-directory";
 
 const require = createRequire(import.meta.url);
 const { initializeDataDirectory } = require("../desktop/runtime-data.cjs") as {
@@ -11,7 +11,7 @@ const { initializeDataDirectory } = require("../desktop/runtime-data.cjs") as {
 };
 
 test("首次运行把旧数据迁移到用户目录且不复制缓存和备份", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-migration-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-migration-");
   const legacyData = path.join(temporaryRoot, "legacy");
   const targetData = path.join(temporaryRoot, "appdata", "data");
   const defaults = path.resolve("resources", "default-data");
@@ -34,7 +34,7 @@ test("首次运行把旧数据迁移到用户目录且不复制缓存和备份",
 });
 
 test("全新安装从空白模板初始化默认渐变背景", async () => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "dayflow-initialize-"));
+  const temporaryRoot = await createTemporaryDirectory("dayflow-initialize-");
   const targetData = path.join(temporaryRoot, "appdata", "data");
   const defaults = path.resolve("resources", "default-data");
   const initialized = initializeDataDirectory({ targetDir: targetData, migrationSourceDir: null, defaultSourceDir: defaults });
