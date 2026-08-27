@@ -33,6 +33,14 @@ test("图片页提供时间正倒序切换并在切换时重置虚拟列表", as
   assert.match(page, /resetKey=\{`\$\{category\}:\$\{sortDirection\}`\}/);
 });
 
+test("图片详情编辑类别支持选择已有类别或输入新类别", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /<PhotoDetails[\s\S]*categories=\{\[\.\.\.new Set\(state\.photos\.map/);
+  assert.match(page, /list="photo-edit-category-list"/);
+  assert.match(page, /<datalist id="photo-edit-category-list">[\s\S]*categories\.map/);
+  assert.match(page, /placeholder="选择已有类别或输入新类别"/);
+});
+
 test("设置页提供启动封面与密码确认频率并支持托盘恢复锁定", async () => {
   const [page, main, preload] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),

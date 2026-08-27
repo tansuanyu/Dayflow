@@ -965,6 +965,7 @@ export default function Home() {
         <PhotoDetails
           photo={state.photos.find((photo) => photo.id === photoViewer.id) || photoViewer}
           reflections={state.photoReflections.filter((reflection) => reflection.photoId === photoViewer.id)}
+          categories={[...new Set(state.photos.map((photo) => photo.category))].sort((left, right) => left.localeCompare(right, "zh-CN"))}
           onClose={() => setPhotoViewer(null)}
           onUpdate={(input) =>
             act(
@@ -2514,7 +2515,7 @@ function PhotoImportDialog({
   );
 }
 
-export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onUpdateReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onUpdateReflection: (reflectionId: string, content: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
+export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onUpdateReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; categories: string[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onUpdateReflection: (reflectionId: string, content: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(photo.name);
   const [category, setCategory] = useState(photo.category);
@@ -2629,7 +2630,12 @@ export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCa
               </label>
               <label className="field">
                 <span>类别</span>
-                <input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} />
+                <input maxLength={80} list="photo-edit-category-list" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="选择已有类别或输入新类别" />
+                <datalist id="photo-edit-category-list">
+                  {categories.map((item) => (
+                    <option value={item} key={item} />
+                  ))}
+                </datalist>
               </label>
               <label className="field">
                 <span>拍摄时间</span>
