@@ -24,7 +24,7 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
   const fixture = await temporaryDatabase();
   const database = openDayflowDatabase({ path: fixture.filename });
   try {
-    assert.equal(database.schemaVersion, 6);
+    assert.equal(database.schemaVersion, 7);
     assert.equal(database.version, "db:0");
     const tables = database.connection.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as { name: string }[];
     assert.deepEqual(tables.map((row) => row.name), [
@@ -43,10 +43,12 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
       "task_tags",
       "tasks",
     ]);
-    assert.deepEqual({ ...database.connection.prepare("SELECT timezone, backup_limit, cover_background_mode FROM settings WHERE id = 1").get() }, {
+    assert.deepEqual({ ...database.connection.prepare("SELECT timezone, backup_limit, cover_background_mode, show_launch_cover, password_prompt_mode FROM settings WHERE id = 1").get() }, {
       timezone: "Asia/Shanghai",
       backup_limit: 20,
       cover_background_mode: "image",
+      show_launch_cover: 1,
+      password_prompt_mode: "app_start",
     });
     assert.deepEqual({ ...database.connection.prepare("PRAGMA foreign_keys").get() }, { foreign_keys: 1 });
     assert.deepEqual({ ...database.connection.prepare("PRAGMA journal_mode").get() }, { journal_mode: "wal" });
@@ -59,8 +61,8 @@ test("SQLite 骨架创建核心表、默认设置并启用约束", async () => {
 test("数据库迁移可重复执行并拒绝被改写的历史迁移", () => {
   const connection = new DatabaseSync(":memory:");
   try {
-    assert.equal(applyDatabaseMigrations(connection), 6);
-    assert.equal(applyDatabaseMigrations(connection), 6);
+    assert.equal(applyDatabaseMigrations(connection), 7);
+    assert.equal(applyDatabaseMigrations(connection), 7);
     const changed: DatabaseMigration[] = [{ ...dayflowMigrations[0], sql: `${dayflowMigrations[0].sql}\nSELECT 1;` }];
     assert.throws(() => applyDatabaseMigrations(connection, changed), /迁移 1 与程序内置定义不一致/);
   } finally {
@@ -76,7 +78,7 @@ test("schema v6 为既有完成任务补齐普通完成类型", () => {
       INSERT INTO tasks (id, title, description, project_id, priority, status, scheduled_date, due_date, created_at, updated_at, completed_at, position)
       VALUES ('task_existing_completed', '既有完成任务', '', NULL, 'medium', 'completed', NULL, NULL, '2026-08-25T00:00:00.000Z', '2026-08-25T01:00:00.000Z', '2026-08-25T01:00:00.000Z', 0)
     `).run();
-    assert.equal(applyDatabaseMigrations(connection), 6);
+    assert.equal(applyDatabaseMigrations(connection), 7);
     assert.deepEqual({ ...connection.prepare("SELECT status, completion_kind FROM tasks WHERE id = 'task_existing_completed'").get() }, {
       status: "completed",
       completion_kind: "completed",
@@ -109,7 +111,7 @@ test("只读连接验证已有 schema 且不会执行写迁移", async () => {
   writable.close();
   const readOnly = openDayflowDatabase({ path: fixture.filename, readOnly: true });
   try {
-    assert.equal(readOnly.schemaVersion, 6);
+    assert.equal(readOnly.schemaVersion, 7);
     assert.equal(readOnly.version, "db:0");
     assert.throws(() => readOnly.connection.exec("INSERT INTO projects (id, name, description, color, status, created_at, updated_at) VALUES ('x', 'x', '', '#167d72', 'active', 'x', 'x')"), /read.?only/i);
   } finally {

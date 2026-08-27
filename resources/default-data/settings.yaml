@@ -4,5 +4,7 @@ weekStartsOn: monday
 backupLimit: 20
 themeColor: "#167d72"
 closeBehavior: ask
+showLaunchCover: true
+passwordPromptMode: app_start
 coverBackgroundPath: null
 coverBackgroundMode: image

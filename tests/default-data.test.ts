@@ -19,6 +19,8 @@ test("安装初始数据为空并使用默认渐变背景", async () => {
     assert.equal(state.settings.timezone, "Asia/Shanghai");
     assert.equal(state.settings.themeColor, "#167d72");
     assert.equal(state.settings.closeBehavior, "ask");
+    assert.equal(state.settings.showLaunchCover, true);
+    assert.equal(state.settings.passwordPromptMode, "app_start");
     assert.equal(state.settings.coverBackgroundPath, null);
     assert.equal(state.settings.coverBackgroundMode, "image");
   } finally {

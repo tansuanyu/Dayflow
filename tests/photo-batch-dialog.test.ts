@@ -38,6 +38,7 @@ test("批量导入窗口展示进度、分类统计和暂停操作", () => {
     skipped: 1,
     failed: 1,
     pending: 4,
+    acknowledged: false,
     createdAt: "2026-08-25T00:00:00.000Z",
     updatedAt: "2026-08-25T00:01:00.000Z",
   };

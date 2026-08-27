@@ -27,6 +27,10 @@ test("IPC 数据服务可以读取状态并执行语义化任务命令", async (
     assert.equal(themed.state.settings.themeColor, "#7c3aed");
     const closeBehavior = await service.execute({ type: "settings.closeBehavior", behavior: "tray", version: themed.state.version });
     assert.equal(closeBehavior.state.settings.closeBehavior, "tray");
+    const cover = await service.execute({ type: "settings.showLaunchCover", enabled: false, version: closeBehavior.state.version });
+    assert.equal(cover.state.settings.showLaunchCover, false);
+    const promptMode = await service.execute({ type: "settings.passwordPromptMode", mode: "tray_restore", version: cover.state.version });
+    assert.equal(promptMode.state.settings.passwordPromptMode, "tray_restore");
   } finally {
     service.dispose();
   }
@@ -147,11 +151,13 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
     assert.equal(response.state.photoImportJobs[0].imported, 1);
     assert.equal(response.state.photoImportJobs[0].skipped, 1);
     const photo = response.state.photos[0];
+    response = await service.execute({ type: "photo.batchDismiss", jobId, version: response.state.version });
+    assert.equal(response.state.photoImportJobs[0].acknowledged, true);
     const preview = await service.readAsset("photo", path.basename(photo.assetPath), true);
     assert.equal(preview.content.toString(), "thumbnail");
     assert.match(preview.cacheControl, /immutable/);
     assert.deepEqual(thumbnailKinds, ["photo-grid"]);
-    response = await service.execute({ type: "photo.delete", id: photo.id, version: response.state.version });
+    response = await service.execute({ type: "photo.batchDelete", ids: [photo.id], version: response.state.version });
     assert.equal(response.state.photos.length, 0);
     await assert.rejects(() => access(path.join(dataDir, photo.assetPath)));
   } finally {

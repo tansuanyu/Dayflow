@@ -473,6 +473,14 @@ export async function createDesktopDataService(options: {
     }
   }
 
+  async function removePhotoAssets(photo: { assetPath: string }) {
+    await Promise.all([
+      mediaStore.remove(photo.assetPath),
+      rm(photoThumbnailPath(path.basename(photo.assetPath)), { force: true }),
+      rm(path.join(photoThumbnailDir, `${path.parse(photo.assetPath).name}-crop-v1.jpg`), { force: true }),
+    ]);
+  }
+
   async function restoreSqliteBackup(snapshot: string, expectedVersion: string | undefined) {
     if (!backupRoot || !(store instanceof SqliteDataStore)) throw new ValidationError("当前运行模式不支持 SQLite 快照恢复");
     const manifest = JSON.parse(await readFile(path.join(snapshot, "manifest.json"), "utf8")) as { storage?: unknown };
@@ -602,12 +610,15 @@ export async function createDesktopDataService(options: {
       case "photo.delete": {
         if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
         const photo = await store.deletePhoto(command.id, version);
-        await mediaStore.remove(photo.assetPath);
-        await Promise.all([
-          rm(photoThumbnailPath(path.basename(photo.assetPath)), { force: true }),
-          rm(path.join(photoThumbnailDir, `${path.parse(photo.assetPath).name}-crop-v1.jpg`), { force: true }),
-        ]);
+        await removePhotoAssets(photo);
         result = photo;
+        break;
+      }
+      case "photo.batchDelete": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        const photos = await store.deletePhotos(command.ids, version);
+        await Promise.all(photos.map((photo) => removePhotoAssets(photo)));
+        result = { deleted: photos.length, ids: photos.map((photo) => photo.id) };
         break;
       }
       case "photo.batchScan": {
@@ -632,8 +643,15 @@ export async function createDesktopDataService(options: {
         result = await store.cancelPhotoImportJob(command.jobId, version);
         break;
       }
+      case "photo.batchDismiss": {
+        if (!(store instanceof SqliteDataStore)) throw new ValidationError("图片档案需要先启用 SQLite 数据库");
+        result = await store.dismissPhotoImportJob(command.jobId, version);
+        break;
+      }
       case "settings.themeColor": result = await store.setThemeColor(command.color, version); break;
       case "settings.closeBehavior": result = await store.setCloseBehavior(command.behavior, version); break;
+      case "settings.showLaunchCover": result = await store.setShowLaunchCover(command.enabled, version); break;
+      case "settings.passwordPromptMode": result = await store.setPasswordPromptMode(command.mode, version); break;
       case "settings.coverBackground": {
         const current = store.getState().settings;
         const coverBackgroundPath = typeof command.dataUrl === "string" ? await saveCoverAsset(command.dataUrl) : command.dataUrl === null ? null : current.coverBackgroundPath;

@@ -14,7 +14,7 @@ test("photo inspection extracts EXIF capture time", async () => {
     .withExif({ IFD0: { DateTime: "2024:01:02 03:04:05" }, IFD2: { DateTimeOriginal: "2024:01:02 03:04:05" } })
     .toBuffer();
   const metadata = await imageProcessor.validate(source);
-  assert.equal(metadata.capturedAt, "2024-01-02T03:04:05.000Z");
+  assert.equal(metadata.capturedAt, "2024-01-01T19:04:05.000Z");
   assert.equal(metadata.width, 20);
   assert.equal(metadata.height, 16);
 });

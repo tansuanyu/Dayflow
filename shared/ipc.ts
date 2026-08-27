@@ -25,13 +25,17 @@ export type DayflowDataCommand =
   | { type: "photo.updateReflection"; reflectionId: string; content: string; version?: string }
   | { type: "photo.updateCaptureThought"; photoId: string; content: string; version?: string }
   | { type: "photo.delete"; id: string; version?: string }
+  | { type: "photo.batchDelete"; ids: string[]; version?: string }
   | { type: "photo.batchScan"; directory: string; category: string; version?: string }
   | { type: "photo.batchProcessNext"; jobId: string; version?: string }
   | { type: "photo.batchPause"; jobId: string; version?: string }
   | { type: "photo.batchResume"; jobId: string; version?: string }
   | { type: "photo.batchCancel"; jobId: string; version?: string }
+  | { type: "photo.batchDismiss"; jobId: string; version?: string }
   | { type: "settings.themeColor"; color: string; version?: string }
   | { type: "settings.closeBehavior"; behavior: "ask" | "tray" | "quit"; version?: string }
+  | { type: "settings.showLaunchCover"; enabled: boolean; version?: string }
+  | { type: "settings.passwordPromptMode"; mode: "app_start" | "tray_restore"; version?: string }
   | { type: "settings.coverBackground"; dataUrl?: string | null; mode: "image" | "wallpaper_engine"; version?: string };
 
 export type DayflowDataResult = { result: unknown; state: AppState };
@@ -86,6 +90,7 @@ export type DayflowDesktopBridge = DayflowDataTransport & {
   unlock: (password: string) => Promise<DayflowLockStatus>;
   setLockPassword: (input: { currentPassword?: string; newPassword: string | null }) => Promise<DayflowLockStatus>;
   onCloseRequested: (listener: () => void) => () => void;
+  onShowCover: (listener: (status: DayflowLockStatus) => void) => () => void;
   respondToClose: (input: { action: "tray" | "quit" | "cancel"; remember: boolean }) => Promise<boolean>;
   recoveryAction: (action: "restart" | "logs" | "data" | "quit") => Promise<boolean>;
   diagnostics: () => Promise<DayflowDiagnostics>;

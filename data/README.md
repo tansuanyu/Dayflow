@@ -262,6 +262,8 @@ weekStartsOn: monday
 backupLimit: 20
 themeColor: "#167d72"
 closeBehavior: ask
+showLaunchCover: true
+passwordPromptMode: app_start
 coverBackgroundPath: null
 coverBackgroundMode: image
 ```
@@ -273,6 +275,8 @@ coverBackgroundMode: image
 | `backupLimit` | 1–100 的整数 | 旧 YAML 滚动备份兼容字段；SQLite 完整快照当前固定保留最新 5 份 |
 | `themeColor` | `#RRGGBB` | Dayflow 全局主题色；控制窗口、侧栏、主要控件和启动封面遮罩，缺失时默认 `#167d72` |
 | `closeBehavior` | `ask` / `tray` / `quit` | 点击窗口关闭按钮后的行为：每次询问、最小化到系统托盘或直接退出；字段缺失时默认 `ask` |
+| `showLaunchCover` | 布尔值 | 启动软件时是否先进入今日封面；字段缺失时默认 `true`，启用进入密码时必须保持为 `true` |
+| `passwordPromptMode` | `app_start` / `tray_restore` | 密码在每次软件启动时确认一次，或每次从托盘恢复时重新确认；字段缺失时默认 `app_start` |
 | `coverBackgroundPath` | `null` 或 `uploads/cover/` 下的相对路径 | 独立窗口启动封面的自定义背景；应由页面上传功能维护 |
 | `coverBackgroundMode` | `image` / `wallpaper_engine` | 使用上传图片/默认渐变，或直接播放 Wallpaper Engine 当前项目中的视频/图片源文件；字段缺失时默认 `image`，首次启动显示渐变背景 |
 
@@ -526,6 +530,8 @@ Agent 未经用户明确授权，不得自动执行备份恢复或批量删除�
 - 单张和目录导入都应优先读取 EXIF 拍摄时间与 GPS；GPS 只在本机保存和绘图，不自动发送给第三方地理编码服务。用户编辑后元数据来源记为 `manual`。
 - 目录导入递归扫描受支持图片、跳过符号链接，单次最多 10000 项；每个文件独立提交，暂停或应用退出后从剩余 `pending` 项继续。
 - 取消目录导入会删除该导入任务及剩余待处理队列；已经成功导入的照片、原图和感想记录继续保留，取消任务不等同于删除照片。
+- 目录导入全部处理完后可以确认完成；确认只隐藏该导入进度提示并保留导入记录、照片、原图和感想。
+- 页面批量删除照片时必须在同一事务内先检查全部成就引用；任一选中照片仍被成就引用时整批拒绝，不得留下部分删除结果。
 - 删除照片会同时删除数据库记录、拍摄想法、后续感想、原图与缩略图；若成就仍引用该原图，必须先更换成就展示图片。
 - 成就的 `imagePath` 可以直接引用图片档案 object key，不复制原图。
 - 页面负责图片二进制导入和删除；Agent/MCP 只可查询图片、更新名称/类别/时间/地点、追加感想和编辑感想文字，不开放硬删除。

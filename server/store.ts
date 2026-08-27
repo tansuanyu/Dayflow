@@ -8,6 +8,7 @@ import {
   AppState,
   HistoryEvent,
   Project,
+  Settings,
   Task,
   achievementSchema,
   achievementsDocumentSchema,
@@ -35,7 +36,7 @@ const defaultDataDir = resolveDefaultDataDir();
 export type DayflowDocuments = {
   tasks: { schemaVersion: 1; tasks: Task[] };
   projects: { schemaVersion: 1; projects: Project[] };
-  settings: { schemaVersion: 1; timezone: string; weekStartsOn: "monday"; backupLimit: number; themeColor: string; closeBehavior: "ask" | "tray" | "quit"; coverBackgroundPath: string | null; coverBackgroundMode: "image" | "wallpaper_engine" };
+  settings: Settings;
   history: { schemaVersion: 1; events: HistoryEvent[] };
   achievements: { schemaVersion: 1; achievements: Achievement[] };
 };
@@ -548,6 +549,24 @@ export class DataStore {
     if (!parsed.success) throw new ValidationError("关闭行为无效");
     return this.mutate(expectedVersion, (draft) => {
       draft.settings.closeBehavior = parsed.data;
+      return draft.settings;
+    }, ["settings"]);
+  }
+
+  setShowLaunchCover(showLaunchCover: boolean, expectedVersion?: string) {
+    const parsed = settingsDocumentSchema.shape.showLaunchCover.safeParse(showLaunchCover);
+    if (!parsed.success) throw new ValidationError("启动封面设置无效");
+    return this.mutate(expectedVersion, (draft) => {
+      draft.settings.showLaunchCover = parsed.data;
+      return draft.settings;
+    }, ["settings"]);
+  }
+
+  setPasswordPromptMode(passwordPromptMode: "app_start" | "tray_restore", expectedVersion?: string) {
+    const parsed = settingsDocumentSchema.shape.passwordPromptMode.safeParse(passwordPromptMode);
+    if (!parsed.success) throw new ValidationError("密码确认方式无效");
+    return this.mutate(expectedVersion, (draft) => {
+      draft.settings.passwordPromptMode = parsed.data;
       return draft.settings;
     }, ["settings"]);
   }

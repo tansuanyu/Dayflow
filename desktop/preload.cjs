@@ -30,6 +30,12 @@ contextBridge.exposeInMainWorld("dayflowDesktop", Object.freeze({
     ipcRenderer.on("dayflow:close-requested", handler);
     return () => ipcRenderer.removeListener("dayflow:close-requested", handler);
   },
+  onShowCover: (listener) => {
+    if (typeof listener !== "function") return () => undefined;
+    const handler = (_event, status) => listener(status);
+    ipcRenderer.on("dayflow:show-cover", handler);
+    return () => ipcRenderer.removeListener("dayflow:show-cover", handler);
+  },
   respondToClose: (input) => invoke("dayflow:respond-to-close", input),
   recoveryAction: (action) => ipcRenderer.invoke("dayflow:recovery-action", action),
   diagnostics: () => invoke("dayflow:diagnostics"),

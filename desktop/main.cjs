@@ -146,6 +146,8 @@ function showMainWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  const lock = currentLockStatus();
+  if (lock.locked) mainWindow.webContents.send("dayflow:show-cover", lock);
 }
 
 function quitDayflow() {
@@ -168,6 +170,9 @@ function ensureTray() {
 
 function minimizeToTray() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (hasPassword(appLockPath) && dataService?.getState().settings.passwordPromptMode === "tray_restore") {
+    sessionUnlocked = false;
+  }
   ensureTray();
   mainWindow.hide();
 }
@@ -446,7 +451,14 @@ function configureDataIpc() {
     })
     : { ok: false, code: "FORBIDDEN", error: "无权读取 Dayflow 数据" });
   ipcMain.handle("dayflow:data-execute", (event, command) => senderIsMain(event)
-    ? ipcResult(() => dataService.execute(command))
+    ? ipcResult(() => {
+      if (command?.type === "settings.showLaunchCover" && command.enabled === false && hasPassword(appLockPath)) {
+        const error = new Error("启用进入密码时必须保留启动封面");
+        error.code = "VALIDATION";
+        throw error;
+      }
+      return dataService.execute(command);
+    })
     : { ok: false, code: "FORBIDDEN", error: "无权修改 Dayflow 数据" });
   unsubscribeData = dataService.subscribe((state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("dayflow:data-state-changed", state);
@@ -491,7 +503,16 @@ else {
     ? ipcResult(() => unlockApp(password))
     : { ok: false, code: "FORBIDDEN", error: "无权解除应用锁定" });
   ipcMain.handle("dayflow:set-lock-password", (event, input) => senderIsMain(event)
-    ? ipcResult(() => updateLockPassword(input))
+    ? ipcResult(async () => {
+      const status = updateLockPassword(input);
+      if (status.enabled) {
+        const current = dataService.getState();
+        if (!current.settings.showLaunchCover) {
+          await dataService.execute({ type: "settings.showLaunchCover", enabled: true, version: current.version });
+        }
+      }
+      return currentLockStatus();
+    })
     : { ok: false, code: "FORBIDDEN", error: "无权修改应用密码" });
   ipcMain.handle("dayflow:diagnostics", (event) => senderIsMain(event)
     ? ipcResult(() => collectDiagnostics())
@@ -601,6 +622,10 @@ else {
       imageProcessor,
       storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
     });
+    if (hasPassword(appLockPath) && !dataService.getState().settings.showLaunchCover) {
+      const current = dataService.getState();
+      await dataService.execute({ type: "settings.showLaunchCover", enabled: true, version: current.version });
+    }
     await configureRendererProtocol();
     configureMapProtocol();
     configureDataProtocol();

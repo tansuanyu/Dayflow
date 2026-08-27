@@ -53,6 +53,8 @@ const emptyState: AppState = {
     backupLimit: 20,
     themeColor: "#167d72",
     closeBehavior: "ask",
+    showLaunchCover: true,
+    passwordPromptMode: "app_start",
     coverBackgroundPath: null,
     coverBackgroundMode: "image",
   },
@@ -117,6 +119,28 @@ function achievementAssetUrl(assetPath: string, thumbnail = false): string {
 
 function photoAssetUrl(assetPath: string, thumbnail = false): string {
   return `dayflow-asset://photo/${encodeURIComponent(assetPath.split("/").at(-1) || "")}${thumbnail ? "?preview=grid-v2" : ""}`;
+}
+const SHANGHAI_TIME_ZONE = "Asia/Shanghai";
+const SHANGHAI_OFFSET_MINUTES = 8 * 60;
+function toShanghaiDateTimeInput(value: string | null): string {
+  if (!value) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SHANGHAI_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+function shanghaiDateTimeInputToIso(value: string): string {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+  if (!match) throw new Error("日期时间格式无效");
+  const utcWallTime = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
+  return new Date(utcWallTime - SHANGHAI_OFFSET_MINUTES * 60_000).toISOString();
 }
 
 function coverAssetUrl(assetPath: string): string {
@@ -268,7 +292,7 @@ export default function Home() {
   const [photoViewer, setPhotoViewer] = useState<Photo | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [taskProjectFilter, setTaskProjectFilter] = useState("");
-  const [coverVisible, setCoverVisible] = useState(true);
+  const [coverVisible, setCoverVisible] = useState(false);
   const [coverClosing, setCoverClosing] = useState(false);
   const [desktopWindow, setDesktopWindow] = useState(false);
   const [showFirstRun, setShowFirstRun] = useState(false);
@@ -282,6 +306,7 @@ export default function Home() {
   const latestLoad = useRef(0);
   const toastTimer = useRef<number | null>(null);
   const latestState = useRef<AppState>(emptyState);
+  const initialCoverResolved = useRef(false);
   const batchProcessing = useRef<Promise<void> | null>(null);
   const cancellingPhotoJobs = useRef(new Set<string>());
 
@@ -294,6 +319,10 @@ export default function Home() {
   const applyState = useCallback((nextState: AppState) => {
     latestState.current = nextState;
     setState(nextState);
+    if (!initialCoverResolved.current) {
+      initialCoverResolved.current = true;
+      setCoverVisible(nextState.settings.showLaunchCover);
+    }
     const taskIds = new Set(nextState.tasks.map((task) => task.id));
     setSelected((current) => {
       const next = new Set([...current].filter((id) => taskIds.has(id)));
@@ -364,6 +393,11 @@ export default function Home() {
     const bridge = window.dayflowDesktop;
     if (!bridge) return;
     const unsubscribeClose = bridge.onCloseRequested(() => setCloseDialogVisible(true));
+    const unsubscribeShowCover = bridge.onShowCover((status) => {
+      setLockStatus(status);
+      setCoverClosing(false);
+      setCoverVisible(true);
+    });
     void bridge
       .environment()
       .then((environment) => {
@@ -375,6 +409,7 @@ export default function Home() {
       .catch(() => setDesktopWindow(true));
     return () => {
       unsubscribeClose();
+      unsubscribeShowCover();
     };
   }, []);
 
@@ -710,6 +745,18 @@ export default function Home() {
                     cancellingPhotoJobs.current.delete(job.id);
                   }
                 }}
+                onBatchDismiss={(job) =>
+                  act(
+                    () => executeData({ type: "photo.batchDismiss", jobId: job.id }),
+                    "本次目录导入记录已确认",
+                  )
+                }
+                onBatchDelete={(ids) =>
+                  act(
+                    () => executeData({ type: "photo.batchDelete", ids }),
+                    `已删除 ${ids.length} 张图片`,
+                  )
+                }
               />
             )}
             {view === "achievements" && (
@@ -747,6 +794,8 @@ export default function Home() {
                 state={state}
                 onOpenTheme={() => setThemePickerVisible(true)}
                 onCloseBehavior={(behavior) => act(() => executeData({ type: "settings.closeBehavior", behavior }), "窗口关闭方式已更新")}
+                onShowLaunchCover={(enabled) => act(() => executeData({ type: "settings.showLaunchCover", enabled }), enabled ? "启动时将进入封面" : "启动时将直接进入今日页面")}
+                onPasswordPromptMode={(mode) => act(() => executeData({ type: "settings.passwordPromptMode", mode }), mode === "tray_restore" ? "从托盘打开时将重新确认密码" : "每次启动只确认一次密码")}
                 onLockStatusChange={setLockStatus}
                 onValidate={() => void act(() => executeData({ type: "validate" }), "所有 YAML 文件均有效")}
                 onBackup={() =>
@@ -1302,7 +1351,7 @@ function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppS
           <TaskSection title="今日已完成" note={`${completedTasks.length} 项完成`} tone="today" tasks={completedTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} empty="今天还没有完成任务，完成后会出现在这里。" />
         </div>
         <div className="side-column">
-          <CompactSection title="未来 7 天" tasks={upcoming} state={state} onEdit={onEdit} />
+          <CompactSection title="未来 7 天" tasks={upcoming} state={state} today={today} onEdit={onEdit} onAction={onAction} />
           <AnytimeSection tasks={anytime} state={state} today={today} onEdit={onEdit} onAction={onAction} />
         </div>
       </div>
@@ -1458,7 +1507,7 @@ function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable
   );
 }
 
-function CompactSection({ title, tasks, state, onEdit }: { title: string; tasks: Task[]; state: AppState; onEdit: (task: Task) => void }) {
+function CompactSection({ title, tasks, state, today, onEdit, onAction }: { title: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   return (
     <section className="panel compact">
       <div className="section-head">
@@ -1466,20 +1515,25 @@ function CompactSection({ title, tasks, state, onEdit }: { title: string; tasks:
         <span>{tasks.length}</span>
       </div>
       {tasks.length ? (
-        tasks.map((task) => {
-          const project = state.projects.find((item) => item.id === task.projectId);
-          const date = task.scheduledDate || task.dueDate;
-          return (
-            <button className="compact-task" key={task.id} onClick={() => onEdit(task)}>
-              <span className={cn("priority-dot", task.priority)} />
-              <div>
-                <strong>{task.title}</strong>
-                <small>{date ? dateLabel(date) : project?.name || "待规划"}</small>
-              </div>
-              <span>›</span>
-            </button>
-          );
-        })
+        <div className="anytime-list">
+          {tasks.map((task) => {
+            const project = state.projects.find((item) => item.id === task.projectId);
+            const date = task.scheduledDate || task.dueDate;
+            return (
+              <article className="anytime-task" key={task.id}>
+                <button className="check" onClick={() => onAction(task, "complete", today)} aria-label={`完成任务：${task.title}`} />
+                <button className="anytime-main" onClick={() => onEdit(task)}>
+                  <span className={cn("priority-dot", task.priority)} />
+                  <span className="anytime-copy">
+                    <strong>{task.title}</strong>
+                    <small>{date ? dateLabel(date) : project?.name || "待规划"}</small>
+                  </span>
+                  <span className="anytime-arrow">›</span>
+                </button>
+              </article>
+            );
+          })}
+        </div>
       ) : (
         <div className="compact-empty">暂无任务</div>
       )}
@@ -1944,30 +1998,42 @@ function photoTimeLabel(value: string | null) {
   return new Intl.DateTimeFormat("zh-CN", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: SHANGHAI_TIME_ZONE,
   }).format(new Date(value));
 }
 
-const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOpen }: { photo: Photo; reflectionCount: number; onOpen: (photo: Photo) => void }) {
+const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOpen, selectable = false, selected = false, onSelect }: { photo: Photo; reflectionCount: number; onOpen: (photo: Photo) => void; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
   return (
-    <button className="photo-card" onClick={() => onOpen(photo)}>
-      <div className="photo-card-image">
-        <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} eager />
-      </div>
-      <div className="photo-card-copy">
-        <span>{photo.category}</span>
-        <h3>{photo.name}</h3>
-        <small>
-          {photoTimeLabel(photo.capturedAt)} · {reflectionCount} 条感想
-        </small>
-      </div>
-    </button>
+    <article className={cn("photo-card-shell", selected && "selected")}>
+      <button className="photo-card" onClick={() => selectable ? onSelect?.() : onOpen(photo)}>
+        <div className="photo-card-image">
+          <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} eager />
+        </div>
+        <div className="photo-card-copy">
+          <span>{photo.category}</span>
+          <h3>{photo.name}</h3>
+          <small>
+            {photoTimeLabel(photo.capturedAt)} · {reflectionCount} 条感想
+          </small>
+        </div>
+      </button>
+      {selectable && (
+        <button className={cn("photo-select", selected && "selected")} onClick={onSelect} aria-label={`${selected ? "取消选择" : "选择"}图片：${photo.name}`}>
+          {selected ? "✓" : ""}
+        </button>
+      )}
+    </article>
   );
 });
 
-function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean> }) {
+function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [batchDialog, setBatchDialog] = useState<{ directory: string; jobId: string | null } | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedPhotos, setSelectedPhotos] = useState<Set<string>>(new Set());
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deletingPhotos, setDeletingPhotos] = useState(false);
   const categories = useMemo(() => [...new Set(photos.map((photo) => photo.category))].sort((a, b) => a.localeCompare(b, "zh-CN")), [photos]);
   const visible = useMemo(() => photosByCapturedAt(photos.filter((photo) => category === "全部" || photo.category === category)), [category, photos]);
   const reflectionCounts = useMemo(() => {
@@ -1975,7 +2041,31 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
     for (const reflection of reflections) counts.set(reflection.photoId, (counts.get(reflection.photoId) || 0) + 1);
     return counts;
   }, [reflections]);
-  const latestJob = jobs[0];
+  const latestJob = jobs.find((job) => !job.acknowledged);
+  const togglePhoto = (id: string) => setSelectedPhotos((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  const leaveSelection = () => {
+    setSelecting(false);
+    setSelectedPhotos(new Set());
+    setConfirmingDelete(false);
+  };
+  const deleteSelected = async () => {
+    if (!selectedPhotos.size) return;
+    if (!confirmingDelete) {
+      setConfirmingDelete(true);
+      return;
+    }
+    setDeletingPhotos(true);
+    try {
+      if (await onBatchDelete([...selectedPhotos])) leaveSelection();
+    } finally {
+      setDeletingPhotos(false);
+    }
+  };
   const startBatch = async () => {
     const directory = await onSelectDirectory();
     if (!directory) return;
@@ -1993,6 +2083,15 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           <p>EXIF 会自动填充拍摄时间与 GPS；地图只在本机按坐标绘制，不会上传位置。</p>
         </div>
         <div className="photo-toolbar-actions">
+          <button className="secondary" disabled={!photos.length} onClick={() => {
+            if (selecting) leaveSelection();
+            else {
+              setMode("grid");
+              setSelecting(true);
+            }
+          }}>
+            {selecting ? "退出批量管理" : "批量管理"}
+          </button>
           <button className="secondary" onClick={() => void startBatch()}>
             ▤ 批量目录导入
           </button>
@@ -2016,6 +2115,20 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           ))}
         </div>
       </section>
+      {selecting && (
+        <section className="panel photo-batch-delete-bar">
+          <div>
+            <strong>已选择 {selectedPhotos.size} 张图片</strong>
+            <small>删除会同时移除原图、缩略图和感想；成就正在引用的图片会保护整批操作。</small>
+          </div>
+          <div>
+            <button className="secondary" disabled={deletingPhotos} onClick={() => setSelectedPhotos(new Set(visible.map((photo) => photo.id)))}>选择当前分类全部</button>
+            <button className="secondary" disabled={!selectedPhotos.size || deletingPhotos} onClick={() => { setSelectedPhotos(new Set()); setConfirmingDelete(false); }}>清空选择</button>
+            <button className={confirmingDelete ? "danger-button" : "danger-link"} disabled={!selectedPhotos.size || deletingPhotos} onClick={() => void deleteSelected()}>{deletingPhotos ? "正在删除…" : confirmingDelete ? `确认删除 ${selectedPhotos.size} 张` : "删除已选图片"}</button>
+            {confirmingDelete && <button className="secondary" disabled={deletingPhotos} onClick={() => setConfirmingDelete(false)}>返回</button>}
+          </div>
+        </section>
+      )}
       {latestJob && (
         <section className="panel photo-import-job">
           <div>
@@ -2041,6 +2154,11 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
             <button className="secondary" onClick={() => setBatchDialog({ directory: latestJob.rootPath, jobId: latestJob.id })}>
               查看进度
             </button>
+            {latestJob.status === "completed" && (
+              <button className="primary" onClick={() => void onBatchDismiss(latestJob)}>
+                确认完成
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -2055,7 +2173,7 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           rowHeight={282}
           resetKey={category}
           getKey={(photo) => photo.id}
-          renderItem={(photo) => <PhotoGridCard photo={photo} reflectionCount={reflectionCounts.get(photo.id) || 0} onOpen={onOpen} />}
+          renderItem={(photo) => <PhotoGridCard photo={photo} reflectionCount={reflectionCounts.get(photo.id) || 0} onOpen={onOpen} selectable={selecting} selected={selectedPhotos.has(photo.id)} onSelect={() => togglePhoto(photo.id)} />}
         />
       ) : (
         <section className="panel photo-empty">
@@ -2266,7 +2384,7 @@ function PhotoImportDialog({
       setName((current) => current || file.name.replace(/\.[^.]+$/, ""));
       setInspecting(true);
       const metadata = await onInspect(value);
-      if (metadata.capturedAt) setCapturedAt(toLocalDateTimeInput(metadata.capturedAt));
+      if (metadata.capturedAt) setCapturedAt(toShanghaiDateTimeInput(metadata.capturedAt));
       if (metadata.location) setLocation(metadata.location);
       setLatitude(metadata.latitude);
       setLongitude(metadata.longitude);
@@ -2288,7 +2406,7 @@ function PhotoImportDialog({
       dataUrl,
       name: name.trim(),
       category: category.trim() || "未分类",
-      capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null,
+      capturedAt: capturedAt ? shanghaiDateTimeInputToIso(capturedAt) : null,
       location: location.trim(),
       latitude,
       longitude,
@@ -2375,7 +2493,7 @@ export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCa
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(photo.name);
   const [category, setCategory] = useState(photo.category);
-  const [capturedAt, setCapturedAt] = useState(toLocalDateTimeInput(photo.capturedAt));
+  const [capturedAt, setCapturedAt] = useState(toShanghaiDateTimeInput(photo.capturedAt));
   const [location, setLocation] = useState(photo.location);
   const [latitude, setLatitude] = useState(photo.latitude?.toString() || "");
   const [longitude, setLongitude] = useState(photo.longitude?.toString() || "");
@@ -2385,7 +2503,7 @@ export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCa
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [adding, setAdding] = useState(false);
   const [content, setContent] = useState("");
-  const [reflectedAt, setReflectedAt] = useState(toLocalDateTimeInput(new Date().toISOString()));
+  const [reflectedAt, setReflectedAt] = useState(toShanghaiDateTimeInput(new Date().toISOString()));
   const [originalOpen, setOriginalOpen] = useState(false);
   const [nameTooltip, setNameTooltip] = useState<{ x: number; y: number } | null>(null);
   const [editingReflectionId, setEditingReflectionId] = useState<string | null>(null);
@@ -2403,7 +2521,7 @@ export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCa
       await onUpdate({
         name: name.trim(),
         category: category.trim() || "未分类",
-        capturedAt: capturedAt ? new Date(capturedAt).toISOString() : null,
+        capturedAt: capturedAt ? shanghaiDateTimeInputToIso(capturedAt) : null,
         location: location.trim(),
         latitude: latitude ? Number(latitude) : null,
         longitude: longitude ? Number(longitude) : null,
@@ -2412,9 +2530,9 @@ export function PhotoDetails({ photo, reflections, onClose, onUpdate, onUpdateCa
       setEditing(false);
   };
   const addReflection = async () => {
-    if (await onAddReflection(content.trim(), new Date(reflectedAt).toISOString())) {
+    if (await onAddReflection(content.trim(), shanghaiDateTimeInputToIso(reflectedAt))) {
       setContent("");
-      setReflectedAt(toLocalDateTimeInput(new Date().toISOString()));
+      setReflectedAt(toShanghaiDateTimeInput(new Date().toISOString()));
       setAdding(false);
     }
   };
@@ -3189,7 +3307,7 @@ function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; 
   );
 }
 
-function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
+function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, onPasswordPromptMode, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onShowLaunchCover: (enabled: boolean) => Promise<boolean>; onPasswordPromptMode: (mode: AppState["settings"]["passwordPromptMode"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
   const sqliteActive = state.version.startsWith("db:");
   const [diagnostics, setDiagnostics] = useState<DayflowDiagnostics | null>(null);
   const [backups, setBackups] = useState<DayflowBackupSummary[]>([]);
@@ -3369,6 +3487,24 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange,
           ))}
         </div>
       </section>
+      <section className="panel launch-settings-card">
+        <div>
+          <p className="eyebrow">启动页面</p>
+          <h2>打开软件时</h2>
+          <p>{lock.enabled ? "进入密码已启用，因此启动封面会保持开启。" : "可以先查看今日封面，也可以直接进入今日页面。"}</p>
+        </div>
+        <div className="close-behavior-options two-options" role="radiogroup" aria-label="启动时是否进入封面">
+          {([
+            [true, "进入封面", "查看遗留和今日安排"],
+            [false, "直接进入", "跳过启动封面"],
+          ] as const).map(([value, label, description]) => (
+            <button type="button" role="radio" aria-checked={state.settings.showLaunchCover === value} className={state.settings.showLaunchCover === value ? "active" : ""} disabled={!value && lock.enabled} key={String(value)} onClick={() => void onShowLaunchCover(value)}>
+              <span><strong>{label}</strong><small>{description}</small></span>
+              <i />
+            </button>
+          ))}
+        </div>
+      </section>
 
       <h2 className="settings-section-title">隐私与数据</h2>
       <section className="panel security-card">
@@ -3377,7 +3513,24 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onLockStatusChange,
           <div>
             <p className="eyebrow">进入保护</p>
             <h2>{lock.enabled ? "已设置进入密码" : "当前无密码"}</h2>
-            <p>启用后，下次启动点击封面时需要验证。密码不会写入 YAML；此功能不加密本地数据文件。</p>
+            <p>启用后会自动开启启动封面。密码不会写入业务数据库；此功能不加密本地数据文件。</p>
+          </div>
+        </div>
+        <div className="password-prompt-settings">
+          <div>
+            <strong>密码确认频率</strong>
+            <small>{lock.enabled ? "选择本次软件启动只确认一次，或每次从托盘重新打开都确认。" : "启用密码后此设置生效。"}</small>
+          </div>
+          <div className="close-behavior-options two-options" role="radiogroup" aria-label="密码确认频率">
+            {([
+              ["app_start", "单次启动确认", "退出软件前不再询问"],
+              ["tray_restore", "托盘打开确认", "每次从托盘恢复都询问"],
+            ] as const).map(([value, label, description]) => (
+              <button type="button" role="radio" aria-checked={state.settings.passwordPromptMode === value} className={state.settings.passwordPromptMode === value ? "active" : ""} key={value} onClick={() => void onPasswordPromptMode(value)}>
+                <span><strong>{label}</strong><small>{description}</small></span>
+                <i />
+              </button>
+            ))}
           </div>
         </div>
         <div className="security-fields">

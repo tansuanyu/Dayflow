@@ -81,11 +81,16 @@ export function readDatabaseSnapshot(connection: DatabaseSync): DatabaseSnapshot
   const settingsRow = connection.prepare(`
     SELECT timezone, week_starts_on AS weekStartsOn, backup_limit AS backupLimit,
            theme_color AS themeColor, close_behavior AS closeBehavior,
+           show_launch_cover AS showLaunchCover, password_prompt_mode AS passwordPromptMode,
            cover_background_path AS coverBackgroundPath, cover_background_mode AS coverBackgroundMode
     FROM settings WHERE id = 1
   `).get();
   if (!settingsRow) throw new Error("数据库缺少 settings 单例记录");
-  const settings = settingsDocumentSchema.parse({ schemaVersion: 1, ...settingsRow });
+  const settings = settingsDocumentSchema.parse({
+    schemaVersion: 1,
+    ...(settingsRow as Record<string, unknown>),
+    showLaunchCover: Boolean((settingsRow as { showLaunchCover?: unknown }).showLaunchCover),
+  });
 
   const history = (connection.prepare(`
     SELECT id, task_id AS taskId, action, occurrence_date AS occurrenceDate, at, details_json AS detailsJson
@@ -120,11 +125,11 @@ export function readDatabaseSnapshot(connection: DatabaseSync): DatabaseSnapshot
 
   const photoImportJobs = (connection.prepare(`
     SELECT jobs.id, jobs.root_path AS rootPath, jobs.category, jobs.status, jobs.total,
-           jobs.imported, jobs.skipped, jobs.failed,
+           jobs.imported, jobs.skipped, jobs.failed, jobs.acknowledged,
            (SELECT COUNT(*) FROM photo_import_items items WHERE items.job_id = jobs.id AND items.status = 'pending') AS pending,
            jobs.created_at AS createdAt, jobs.updated_at AS updatedAt
     FROM photo_import_jobs jobs ORDER BY jobs.created_at DESC
-  `).all() as PhotoImportJob[]).map((row) => photoImportJobSchema.parse(row));
+  `).all() as Array<Omit<PhotoImportJob, "acknowledged"> & { acknowledged: number }>).map((row) => photoImportJobSchema.parse({ ...row, acknowledged: Boolean(row.acknowledged) }));
 
   return { tasks, projects, settings, history, achievements, photos, photoReflections, photoImportJobs };
 }

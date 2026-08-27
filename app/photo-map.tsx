@@ -169,7 +169,7 @@ function addPhotoLayers(map: MapLibreMap, located: LocatedPhoto[], segments: Loc
 
 function photoTimeLabel(value: string | null) {
   if (!value) return "时间未记录";
-  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Shanghai" }).format(new Date(value));
 }
 
 export function PhotoMap({ photos, onOpen }: { photos: Photo[]; onOpen: (photo: Photo) => void }) {

@@ -87,6 +87,24 @@ test("窗口关闭方式写入设置并在 Store 重启后保持", async () => {
   finally { restarted.dispose(); }
 });
 
+test("启动封面和密码确认方式写入设置并在 Store 重启后保持", async () => {
+  const store = await createStore({ watchFiles: false });
+  let state = store.getState();
+  await store.setShowLaunchCover(false, state.version);
+  state = store.getState();
+  await store.setPasswordPromptMode("tray_restore", state.version);
+  assert.equal(store.getState().settings.showLaunchCover, false);
+  assert.equal(store.getState().settings.passwordPromptMode, "tray_restore");
+  store.dispose();
+  const restarted = await createStore({ watchFiles: false });
+  try {
+    assert.equal(restarted.getState().settings.showLaunchCover, false);
+    assert.equal(restarted.getState().settings.passwordPromptMode, "tray_restore");
+  } finally {
+    restarted.dispose();
+  }
+});
+
 test("周期实例完成写入历史和完成说明而不结束任务", async () => {
   const store = await createStore({ watchFiles: false });
   const recurring = await store.createTask({

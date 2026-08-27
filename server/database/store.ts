@@ -110,11 +110,12 @@ function insertAchievement(connection: DatabaseSync, achievement: Achievement, p
 function updateSettings(connection: DatabaseSync, settings: Settings) {
   connection.prepare(`
     UPDATE settings SET timezone = ?, week_starts_on = ?, backup_limit = ?, theme_color = ?, close_behavior = ?,
-      cover_background_path = ?, cover_background_mode = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      show_launch_cover = ?, password_prompt_mode = ?, cover_background_path = ?, cover_background_mode = ?,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     WHERE id = 1
   `).run(
     settings.timezone, settings.weekStartsOn, settings.backupLimit, settings.themeColor, settings.closeBehavior,
-    settings.coverBackgroundPath, settings.coverBackgroundMode,
+    settings.showLaunchCover ? 1 : 0, settings.passwordPromptMode, settings.coverBackgroundPath, settings.coverBackgroundMode,
   );
 }
 
@@ -536,6 +537,26 @@ export class SqliteDataStore {
     });
   }
 
+  setShowLaunchCover(showLaunchCover: boolean, expectedVersion?: string) {
+    const parsed = settingsDocumentSchema.shape.showLaunchCover.safeParse(showLaunchCover);
+    if (!parsed.success) throw new ValidationError("启动封面设置无效");
+    return this.mutate(expectedVersion, (connection) => {
+      const settings = settingsDocumentSchema.parse({ ...readDatabaseSnapshot(connection).settings, showLaunchCover: parsed.data });
+      updateSettings(connection, settings);
+      return settings;
+    });
+  }
+
+  setPasswordPromptMode(passwordPromptMode: "app_start" | "tray_restore", expectedVersion?: string) {
+    const parsed = settingsDocumentSchema.shape.passwordPromptMode.safeParse(passwordPromptMode);
+    if (!parsed.success) throw new ValidationError("密码确认方式无效");
+    return this.mutate(expectedVersion, (connection) => {
+      const settings = settingsDocumentSchema.parse({ ...readDatabaseSnapshot(connection).settings, passwordPromptMode: parsed.data });
+      updateSettings(connection, settings);
+      return settings;
+    });
+  }
+
   updateCaptureThought(photoId: string, content: string, expectedVersion?: string) {
     return this.mutate(expectedVersion, (connection) => {
       const now = new Date().toISOString();
@@ -558,6 +579,29 @@ export class SqliteDataStore {
       connection.prepare("DELETE FROM photos WHERE id = ?").run(id);
       connection.prepare("UPDATE photos SET position = position - 1 WHERE position > ?").run(row.position);
       return photo;
+    });
+  }
+
+  deletePhotos(ids: string[], expectedVersion?: string) {
+    const uniqueIds = [...new Set(ids)];
+    if (!uniqueIds.length) throw new ValidationError("请至少选择一张图片");
+    if (uniqueIds.length > 1000) throw new ValidationError("单次最多删除 1000 张图片");
+    return this.mutate(expectedVersion, (connection) => {
+      const snapshot = readDatabaseSnapshot(connection);
+      const byId = new Map(snapshot.photos.map((photo) => [photo.id, photo]));
+      const photos = uniqueIds.map((id) => byId.get(id));
+      if (photos.some((photo) => !photo)) throw new NotFoundError("部分待删除图片已经不存在，请刷新后重试");
+      const selected = photos as Photo[];
+      const referenced = new Set(snapshot.achievements.map((achievement) => achievement.imagePath).filter(Boolean));
+      if (selected.some((photo) => referenced.has(photo.assetPath))) {
+        throw new ConflictError("选中的图片有正在被成就使用的项目，请先更换或移除成就展示图片");
+      }
+      const remove = connection.prepare("DELETE FROM photos WHERE id = ?");
+      for (const photo of selected) remove.run(photo.id);
+      const remaining = connection.prepare("SELECT id FROM photos ORDER BY position").all() as { id: string }[];
+      const reposition = connection.prepare("UPDATE photos SET position = ? WHERE id = ?");
+      remaining.forEach((photo, position) => reposition.run(position, photo.id));
+      return selected;
     });
   }
 
@@ -604,6 +648,19 @@ export class SqliteDataStore {
       if (!job.pending) throw new ValidationError("该导入任务已经完成");
       connection.prepare("DELETE FROM photo_import_jobs WHERE id = ?").run(jobId);
       return job;
+    });
+  }
+
+  dismissPhotoImportJob(jobId: string, expectedVersion?: string) {
+    return this.mutate(expectedVersion, (connection) => {
+      const job = connection.prepare(`SELECT status,
+        (SELECT COUNT(*) FROM photo_import_items WHERE job_id = photo_import_jobs.id AND status = 'pending') AS pending
+        FROM photo_import_jobs WHERE id = ?`).get(jobId) as { status: string; pending: number } | undefined;
+      if (!job) throw new NotFoundError("未找到批量导入任务");
+      if (job.status !== "completed" || job.pending) throw new ValidationError("目录导入尚未完成");
+      connection.prepare("UPDATE photo_import_jobs SET acknowledged = 1, updated_at = ? WHERE id = ?")
+        .run(new Date().toISOString(), jobId);
+      return { id: jobId, acknowledged: true };
     });
   }
 

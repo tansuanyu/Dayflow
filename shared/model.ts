@@ -113,6 +113,7 @@ export const photoImportJobSchema = z.object({
   skipped: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   pending: z.number().int().nonnegative(),
+  acknowledged: z.boolean().default(false),
   createdAt: z.string().datetime({ offset: true }),
   updatedAt: z.string().datetime({ offset: true }),
 });
@@ -135,6 +136,8 @@ export const settingsDocumentSchema = z.object({
   backupLimit: z.number().int().min(1).max(100).default(20),
   themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, "必须为 #RRGGBB 颜色").transform((value) => value.toLowerCase()).default("#167d72"),
   closeBehavior: z.enum(["ask", "tray", "quit"]).default("ask"),
+  showLaunchCover: z.boolean().default(true),
+  passwordPromptMode: z.enum(["app_start", "tray_restore"]).default("app_start"),
   coverBackgroundPath: z.string().trim().max(300).nullable().default(null),
   coverBackgroundMode: z.enum(["image", "wallpaper_engine"]).default("image"),
 });

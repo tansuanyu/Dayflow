@@ -294,4 +294,16 @@ export const dayflowMigrations: readonly DatabaseMigration[] = [
       UPDATE tasks SET completion_kind = 'completed' WHERE status = 'completed';
     `,
   },
+  {
+    version: 7,
+    name: "launch_security_and_photo_import_acknowledgement",
+    sql: `
+      ALTER TABLE settings ADD COLUMN show_launch_cover INTEGER NOT NULL DEFAULT 1
+        CHECK (show_launch_cover IN (0, 1));
+      ALTER TABLE settings ADD COLUMN password_prompt_mode TEXT NOT NULL DEFAULT 'app_start'
+        CHECK (password_prompt_mode IN ('app_start', 'tray_restore'));
+      ALTER TABLE photo_import_jobs ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0
+        CHECK (acknowledged IN (0, 1));
+    `,
+  },
 ];

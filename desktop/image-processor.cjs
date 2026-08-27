@@ -16,8 +16,9 @@ function exifDate(metadata) {
   if (!(value instanceof Date) || Number.isNaN(value.getTime())) return null;
   const offset = metadata?.Photo?.OffsetTimeOriginal || metadata?.Photo?.OffsetTimeDigitized || metadata?.Photo?.OffsetTime;
   const match = typeof offset === "string" ? offset.match(/^([+-])(\d{2}):(\d{2})$/) : null;
-  if (!match) return value.toISOString();
-  const minutes = (Number(match[2]) * 60 + Number(match[3])) * (match[1] === "+" ? 1 : -1);
+  const minutes = match
+    ? (Number(match[2]) * 60 + Number(match[3])) * (match[1] === "+" ? 1 : -1)
+    : 8 * 60;
   return new Date(value.getTime() - minutes * 60_000).toISOString();
 }
 

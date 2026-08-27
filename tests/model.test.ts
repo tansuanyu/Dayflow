@@ -30,9 +30,12 @@ test("project filter can select only tasks without a project", () => {
 test("设置文件兼容旧数据并支持启动封面背景路径", () => {
   const defaults = settingsDocumentSchema.parse({ schemaVersion: 1 });
   assert.equal(defaults.timezone, "Asia/Shanghai");
+  assert.equal(defaults.showLaunchCover, true);
+  assert.equal(defaults.passwordPromptMode, "app_start");
   const legacy = settingsDocumentSchema.parse({ schemaVersion: 1, timezone: "Asia/Hong_Kong", weekStartsOn: "monday", backupLimit: 20 });
   assert.equal(legacy.coverBackgroundPath, null);
   assert.equal(legacy.coverBackgroundMode, "image");
+  assert.equal(legacy.showLaunchCover, true);
   const customized = settingsDocumentSchema.parse({ ...legacy, coverBackgroundPath: "uploads/cover/background-example.webp" });
   assert.equal(customized.coverBackgroundPath, "uploads/cover/background-example.webp");
 });

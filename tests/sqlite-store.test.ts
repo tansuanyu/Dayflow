@@ -107,10 +107,16 @@ test("SQLite 仓储维护项目、设置和成就", async () => {
     state = fixture.store.getState();
     await fixture.store.setCloseBehavior("tray", state.version);
     state = fixture.store.getState();
+    await fixture.store.setShowLaunchCover(false, state.version);
+    state = fixture.store.getState();
+    await fixture.store.setPasswordPromptMode("tray_restore", state.version);
+    state = fixture.store.getState();
     await fixture.store.setCoverBackground(null, "wallpaper_engine", state.version);
     state = fixture.store.getState();
     assert.equal(state.settings.themeColor, "#7c3aed");
     assert.equal(state.settings.closeBehavior, "tray");
+    assert.equal(state.settings.showLaunchCover, false);
+    assert.equal(state.settings.passwordPromptMode, "tray_restore");
     assert.equal(state.settings.coverBackgroundMode, "wallpaper_engine");
 
     const achievement = await fixture.store.createAchievement({ name: "SQLite 成就", condition: "完成数据库测试", experience: 300 }, state.version);
@@ -204,17 +210,36 @@ test("SQLite 图片档案创建默认拍摄感想并可追加时间线", async (
     state = fixture.store.getState();
     const next = fixture.store.getNextPhotoImportItem(job.id).item!;
     await fixture.store.completePhotoImportItem(next.id, "skipped", "重复", state.version);
-    assert.equal(fixture.store.getState().photoImportJobs.find((item) => item.id === job.id)?.skipped, 1);
+    state = fixture.store.getState();
+    assert.equal(state.photoImportJobs.find((item) => item.id === job.id)?.skipped, 1);
+    const finalItem = fixture.store.getNextPhotoImportItem(job.id).item!;
+    await fixture.store.completePhotoImportItem(finalItem.id, "failed", "损坏", state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photoImportJobs.find((item) => item.id === job.id)?.status, "completed");
+    await fixture.store.dismissPhotoImportJob(job.id, state.version);
+    state = fixture.store.getState();
+    assert.equal(state.photoImportJobs.find((item) => item.id === job.id)?.acknowledged, true);
 
     await assert.rejects(() => fixture.store.createPhoto({ ...photo, assetPath: "uploads/photos/photo-22222222-2222-2222-2222-222222222222.jpg", name: "重复" }, fixture.store.getState().version), ConflictError);
     state = fixture.store.getState();
+    const { id: _photoId, ...photoWithoutId } = photo;
+    void _photoId;
+    const secondPhoto = await fixture.store.createPhoto({
+      ...photoWithoutId,
+      name: "另一张照片",
+      assetPath: "uploads/photos/photo-22222222-2222-2222-2222-222222222222.jpg",
+      sha256: "b".repeat(64),
+    }, state.version);
+    state = fixture.store.getState();
     const achievement = await fixture.store.createAchievement({ name: "引用照片", condition: "测试保护", experience: 50, imagePath: photo.assetPath }, state.version);
     state = fixture.store.getState();
-    await assert.rejects(() => fixture.store.deletePhoto(photo.id, state.version), ConflictError);
+    await assert.rejects(() => fixture.store.deletePhotos([photo.id, secondPhoto.id], state.version), ConflictError);
+    assert.equal(fixture.store.getState().photos.length, 2);
     await fixture.store.deleteAchievement(achievement.id, state.version);
     state = fixture.store.getState();
-    await fixture.store.deletePhoto(photo.id, state.version);
-    assert.equal(fixture.store.getState().photos.some((item) => item.id === photo.id), false);
+    const deleted = await fixture.store.deletePhotos([photo.id, secondPhoto.id], state.version);
+    assert.equal(deleted.length, 2);
+    assert.equal(fixture.store.getState().photos.length, 0);
   } finally {
     await dispose(fixture);
   }

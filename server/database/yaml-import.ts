@@ -22,7 +22,8 @@ function assertDatabaseReadyForImport(connection: DatabaseSync, yamlVersion: str
 function insertDocuments(connection: DatabaseSync, documents: DayflowDocuments, yamlVersion: string) {
   connection.prepare(`
     UPDATE settings SET timezone = ?, week_starts_on = ?, backup_limit = ?, theme_color = ?, close_behavior = ?,
-      cover_background_path = ?, cover_background_mode = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      show_launch_cover = ?, password_prompt_mode = ?, cover_background_path = ?, cover_background_mode = ?,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     WHERE id = 1
   `).run(
     documents.settings.timezone,
@@ -30,6 +31,8 @@ function insertDocuments(connection: DatabaseSync, documents: DayflowDocuments, 
     documents.settings.backupLimit,
     documents.settings.themeColor,
     documents.settings.closeBehavior,
+    documents.settings.showLaunchCover ? 1 : 0,
+    documents.settings.passwordPromptMode,
     documents.settings.coverBackgroundPath,
     documents.settings.coverBackgroundMode,
   );
