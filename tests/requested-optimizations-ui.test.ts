@@ -33,12 +33,20 @@ test("图片页提供时间正倒序切换并在切换时重置虚拟列表", as
   assert.match(page, /resetKey=\{`\$\{category\}:\$\{sortDirection\}`\}/);
 });
 
-test("图片详情编辑类别支持选择已有类别或输入新类别", async () => {
+test("图片详情编辑类别显示完整下拉选项并允许输入新类别", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(page, /<PhotoDetails[\s\S]*categories=\{\[\.\.\.new Set\(state\.photos\.map/);
-  assert.match(page, /list="photo-edit-category-list"/);
-  assert.match(page, /<datalist id="photo-edit-category-list">[\s\S]*categories\.map/);
-  assert.match(page, /placeholder="选择已有类别或输入新类别"/);
+  assert.match(page, /<select aria-label="选择已有类别"[\s\S]*categories\.map/);
+  assert.match(page, /<option value=\{item\} key=\{item\}>\{item\}<\/option>/);
+  assert.match(page, /placeholder="也可以直接输入新类别"/);
+  assert.doesNotMatch(page, /photo-edit-category-list/);
+});
+
+test("成就图片档案选择器筛选和选择时不依赖内部虚拟滚动器", async () => {
+  const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /function AchievementPhotoPicker[\s\S]*visible\.map\(\(photo\)/);
+  assert.match(page, /onClick=\{\(\) => onSelect\(photo\)\}/);
+  assert.doesNotMatch(page, /function ScrollableWindowedGrid/);
 });
 
 test("设置页提供启动封面与密码确认频率并支持托盘恢复锁定", async () => {

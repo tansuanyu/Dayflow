@@ -246,42 +246,6 @@ function WindowedGrid<T>({ items, className, minimumColumnWidth, gap, rowHeight,
   );
 }
 
-function ScrollableWindowedGrid<T>({ items, className, minimumColumnWidth, gap, rowHeight, resetKey, getKey, renderItem }: { items: T[]; className: string; minimumColumnWidth: number; gap: number; rowHeight: number; resetKey?: string; getKey: (item: T) => string; renderItem: (item: T) => ReactNode }) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const { columns } = useGridColumns(canvasRef, minimumColumnWidth, gap);
-  const rowCount = Math.ceil(items.length / columns);
-  // The virtualizer deliberately owns mutable scroll measurements outside React's memoization model.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: rowCount,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight + gap,
-    overscan: 4,
-  });
-  useEffect(() => virtualizer.measure(), [columns, rowHeight, virtualizer]);
-  useEffect(() => scrollRef.current?.scrollTo({ top: 0 }), [resetKey]);
-  return (
-    <div ref={scrollRef} className={className}>
-      <div ref={canvasRef} className="virtual-grid-canvas" style={{ height: Math.max(0, virtualizer.getTotalSize() - gap) }}>
-        {virtualizer.getVirtualItems().map((virtualRow) => {
-          const start = virtualRow.index * columns;
-          const rowItems = items.slice(start, start + columns);
-          return (
-            <div
-              className="virtual-grid-row"
-              key={virtualRow.key}
-              style={{ height: rowHeight, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap, transform: `translateY(${virtualRow.start}px)` }}
-            >
-              {rowItems.map((item) => <div className="virtual-grid-cell" key={getKey(item)}>{renderItem(item)}</div>)}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function viewFromHash(): View {
   if (typeof window === "undefined") return "today";
   const value = window.location.hash.slice(1);
@@ -2630,12 +2594,15 @@ export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate
               </label>
               <label className="field">
                 <span>类别</span>
-                <input maxLength={80} list="photo-edit-category-list" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="选择已有类别或输入新类别" />
-                <datalist id="photo-edit-category-list">
-                  {categories.map((item) => (
-                    <option value={item} key={item} />
-                  ))}
-                </datalist>
+                <div className="photo-category-editor">
+                  <select aria-label="选择已有类别" value={categories.includes(category) ? category : ""} onChange={(event) => event.target.value && setCategory(event.target.value)}>
+                    <option value="">选择已有类别</option>
+                    {categories.map((item) => (
+                      <option value={item} key={item}>{item}</option>
+                    ))}
+                  </select>
+                  <input maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} placeholder="也可以直接输入新类别" />
+                </div>
               </label>
               <label className="field">
                 <span>拍摄时间</span>
@@ -3254,22 +3221,15 @@ function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { p
             ))}
           </select>
         </div>
-        <ScrollableWindowedGrid
-          items={visible}
-          className="achievement-photo-picker-grid"
-          minimumColumnWidth={125}
-          gap={10}
-          rowHeight={136}
-          resetKey={`${category}\u0000${normalizedQuery}`}
-          getKey={(photo) => photo.id}
-          renderItem={(photo) => (
-            <button type="button" className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
-              <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt="" eager />
+        <div className="achievement-photo-picker-grid" key={`${category}\u0000${normalizedQuery}`}>
+          {visible.map((photo) => (
+            <button type="button" key={photo.id} className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
+              <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt="" />
               <span>{photo.name}</span>
               <small>{photo.category}</small>
             </button>
-          )}
-        />
+          ))}
+        </div>
         {!visible.length && <p className="photo-picker-empty">没有匹配的图片</p>}
       </section>
     </div>
