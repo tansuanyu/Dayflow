@@ -32,10 +32,29 @@ export function MobileApp() {
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+    let cleanupStatusTone: (() => void) | null = null;
     if (Capacitor.getPlatform() === "android") {
-      void StatusBar.setOverlaysWebView({ overlay: false });
-      void StatusBar.setBackgroundColor({ color: "#167d72" });
-      void StatusBar.setStyle({ style: Style.Dark });
+      void StatusBar.setStyle({ style: Style.Light });
+      void StatusBar.setBackgroundColor({ color: "#f5f7f5" }).catch(() => undefined);
+      void StatusBar.getInfo()
+        .then((info) => {
+          const height = info.height > 0 ? info.height : 24;
+          document.documentElement.style.setProperty("--dayflow-status-height", `${height}px`);
+        })
+        .catch(() => {
+          document.documentElement.style.setProperty("--dayflow-status-height", "24px");
+        });
+      window.__dayflowSetStatusBar = (dark: boolean) => {
+        void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light });
+      };
+      const updateTone = () => {
+        const darkOverlay = document.querySelector(".theme-overlay, .close-behavior-overlay, .unlock-overlay, .photo-original-overlay, .first-run-overlay");
+        window.__dayflowSetStatusBar?.(Boolean(darkOverlay));
+      };
+      const observer = new MutationObserver(updateTone);
+      observer.observe(document.body, { childList: true, subtree: true });
+      updateTone();
+      cleanupStatusTone = () => observer.disconnect();
     }
     void SplashScreen.hide();
     const listener = CapacitorApp.addListener("backButton", ({ canGoBack }) => {
@@ -48,6 +67,8 @@ export function MobileApp() {
     });
     return () => {
       void listener.then((handle) => handle.remove());
+      cleanupStatusTone?.();
+      delete window.__dayflowSetStatusBar;
     };
   }, []);
 

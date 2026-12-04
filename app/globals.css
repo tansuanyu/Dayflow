@@ -442,3 +442,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .calendar-tags > span:not(:first-child) { display: block; }
   .calendar-tags > span:nth-child(n+3) { display: none; }
 }
+
+/* Mobile status bar and overlay safe areas */
+:root { --dayflow-status-height: env(safe-area-inset-top, 0px); }
+
+@media (max-width: 820px) {
+  .main { padding-top: max(25px, calc(var(--dayflow-status-height, env(safe-area-inset-top, 0px)) + 12px)); }
+  .drawer-head { padding-top: max(23px, calc(var(--dayflow-status-height, env(safe-area-inset-top, 0px)) + 12px)); }
+  .completion-overlay, .theme-overlay, .close-behavior-overlay, .unlock-overlay, .achievement-photo-picker-overlay {
+    padding-top: calc(12px + var(--dayflow-status-height, env(safe-area-inset-top, 0px)));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .achievement-detail-overlay, .photo-detail-overlay {
+    padding-top: calc(10px + var(--dayflow-status-height, env(safe-area-inset-top, 0px)));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .photo-detail, .achievement-detail { max-height: calc(94vh - var(--dayflow-status-height, env(safe-area-inset-top, 0px))); }
+  .photo-original-overlay {
+    padding-top: calc(18px + var(--dayflow-status-height, env(safe-area-inset-top, 0px)));
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+  .mobile-setup { padding-top: max(24px, calc(var(--dayflow-status-height, env(safe-area-inset-top, 0px)) + 16px)); }
+}

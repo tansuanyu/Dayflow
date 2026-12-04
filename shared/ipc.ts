@@ -105,6 +105,7 @@ declare global {
   interface Window {
     __DAYFLOW_MOBILE__?: boolean;
     __dayflowMediaUrl?: (kind: string, filename: string, thumbnail: boolean) => Promise<string>;
+    __dayflowSetStatusBar?: (dark: boolean) => void;
   }
 }
 
