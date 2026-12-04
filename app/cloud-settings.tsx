@@ -35,6 +35,7 @@ export function CloudSyncSettings({
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const bridge = typeof window === "undefined" ? undefined : window.dayflowDesktop;
+  const mobile = typeof window !== "undefined" && Boolean(window.__DAYFLOW_MOBILE__);
   const remoteMode = status?.mode === "remote";
 
   const run = async (action: BusyAction, operation: () => Promise<void>, success?: string) => {
@@ -111,8 +112,8 @@ export function CloudSyncSettings({
         <div className="settings-icon">☁</div>
         <div>
           <p className="eyebrow">云端同步</p>
-          <h2>{remoteMode ? "当前使用云端数据" : status?.configured ? "本地模式（云端已配置）" : "当前使用本地数据"}</h2>
-          <p>认证成功后读写云端服务器；未配置或认证失败时自动使用本地数据。云端与本地是两套独立数据，不会自动上传或合并。</p>
+          <h2>{remoteMode ? "当前使用云端数据" : mobile ? status?.configured ? "云端未连接" : "连接 Dayflow 云端" : status?.configured ? "本地模式（云端已配置）" : "当前使用本地数据"}</h2>
+          <p>{mobile ? "手机端只读写云端数据，不保存本地数据库。登录后所有任务、项目、成就和图片都来自同一台服务器。" : "认证成功后读写云端服务器；未配置或认证失败时自动使用本地数据。云端与本地是两套独立数据，不会自动上传或合并。"}</p>
         </div>
       </div>
       <div className="diagnostics-list cloud-status-list">
@@ -182,7 +183,7 @@ export function CloudSyncSettings({
             {busy === "retry" ? "正在重试…" : "重新连接"}
           </button>
         )}
-        {remoteMode && (
+        {remoteMode && !mobile && (
           <button className="secondary" disabled={busy !== null} onClick={() => void switchToLocal()}>
             {busy === "switch" ? "正在切换…" : "切换到本地"}
           </button>
@@ -195,7 +196,8 @@ export function CloudSyncSettings({
         {confirmDisconnect && <button className="secondary" disabled={busy !== null} onClick={() => setConfirmDisconnect(false)}>取消</button>}
       </div>
       <p className="cloud-note">
-        访问令牌使用 Windows 凭据加密保存在本机，不写入业务数据库或日志。云连接失败会自动重试，但不会切换本地或上传本地数据。
+        {mobile ? "访问令牌保存在 Android Keystore，不写入业务数据或日志。" : "访问令牌使用 Windows 凭据加密保存在本机，不写入业务数据库或日志。"}
+        云连接失败会自动重试，但不会切换本地或上传本地数据。
       </p>
       {message && (
         <div className="settings-message" role="status">{message}</div>

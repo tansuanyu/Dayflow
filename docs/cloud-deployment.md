@@ -77,7 +77,8 @@ DAYFLOW_DATABASE_PATH=/srv/data/apps/dayflow/data/dayflow.sqlite3
 DAYFLOW_BACKUP_DIR=/srv/data/apps/dayflow/backups
 DAYFLOW_API_TOKEN_FILE=/srv/data/apps/dayflow/secrets/api-token
 DAYFLOW_TRUST_PROXY=1
-DAYFLOW_SERVER_VERSION=3.3.0
+DAYFLOW_SERVER_VERSION=3.4.0
+DAYFLOW_CORS_ORIGINS=https://localhost,capacitor://localhost,http://localhost:5173
 EOF'
 sudo chown root:dayflow /etc/dayflow/dayflow.env
 sudo chmod 640 /etc/dayflow/dayflow.env
@@ -195,6 +196,7 @@ sudo systemctl restart dayflow-api
 | 连接超时 | 8443 是否可达；`curl` 是否走 TLS 1.3；服务是否监听 127.0.0.1:8787 |
 | 413/请求过大 | nginx `client_max_body_size` 与 `DAYFLOW_MAX_BODY_BYTES` |
 | 桌面端“无法连接云端服务器（ECONNRESET）” | 桌面端通过 Electron Chromium 网络栈（`net.fetch`）访问；确认 API、nginx 与证书正常。Windows 系统 `curl` 走 Schannel，其 TLS 失败不能代表应用失败 |
+| Android 登录页提示 CORS/无法连接 | 确认 `DAYFLOW_CORS_ORIGINS` 包含 `https://localhost`（Capacitor）并重启 API；详细见 [`android-client.md`](android-client.md) |
 | 事件不实时 | nginx 缺少 `proxy_buffering off`；检查 `/api/v1/events` |
 | 启动失败 | `journalctl -u dayflow-api -n 100`；锁文件 `/srv/data/apps/dayflow/data/.dayflow-server.lock` |
 | 端口占用 | `ss -tlnp \| grep 8787`；确认没有重复启动 |

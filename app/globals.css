@@ -396,3 +396,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 @media (max-width: 820px) {
   .cloud-fields { grid-template-columns: 1fr; }
 }
+
+/* Mobile cloud client */
+.mobile-boot { display: grid; place-items: center; min-height: 100vh; color: var(--muted); font-size: 14px; }
+.mobile-setup { display: flex; flex-direction: column; gap: 18px; max-width: 640px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+.mobile-setup-head { display: flex; align-items: center; gap: 12px; }
+.mobile-setup-head strong { display: block; font-size: 20px; }
+.mobile-setup-head small { display: block; color: #7b8885; font-size: 12px; }
+.mobile-setup-note { margin: 0; color: #7b8885; font-size: 12px; line-height: 1.65; }
+@media (max-width: 560px) {
+  .mobile-setup { padding-left: 12px; padding-right: 12px; }
+}

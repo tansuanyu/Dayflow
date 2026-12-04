@@ -49,6 +49,7 @@ async function withServer(run: (context: Context) => Promise<void>, overrides: P
     authFailureLimit: 5,
     authFailureWindowMs: 60_000,
     serverVersion: "test",
+    corsOrigins: ["https://localhost"],
     ...overrides,
   };
   const server = createCloudHttpServer({ service, config, logger: () => undefined });
@@ -264,6 +265,33 @@ test("完整备份结果不泄露服务器路径", async () => {
     const list = await listed.json() as { result: Array<{ name: string; valid: boolean }> };
     assert.equal(list.result.length, 1);
     assert.equal(list.result[0].valid, true);
+  });
+});
+
+test("允许的 Origin 返回 CORS 头且预检无需令牌", async () => {
+  await withServer(async ({ base }) => {
+    const preflight = await fetch(`${base}/api/v1/state`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://localhost",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization",
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "https://localhost");
+    assert.match(preflight.headers.get("access-control-allow-headers") || "", /Authorization/);
+
+    const stateResponse = await fetch(`${base}/api/v1/state`, { headers: { ...authHeaders(), Origin: "https://localhost" } });
+    assert.equal(stateResponse.status, 200);
+    assert.equal(stateResponse.headers.get("access-control-allow-origin"), "https://localhost");
+
+    const disallowed = await fetch(`${base}/api/v1/state`, { headers: { ...authHeaders(), Origin: "https://evil.example" } });
+    assert.equal(disallowed.status, 200);
+    assert.equal(disallowed.headers.get("access-control-allow-origin"), null);
+
+    const blockedPreflight = await fetch(`${base}/api/v1/state`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+    assert.equal(blockedPreflight.status, 403);
   });
 });
 

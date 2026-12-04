@@ -127,6 +127,29 @@ export function createCloudHttpServer(options: CloudServerOptions): CloudHttpSer
 
       if (!pathname.startsWith("/api/v1/")) throw new HttpError(404, "NOT_FOUND", "未找到该接口");
 
+      const requestOrigin = request.headers.origin;
+      const allowedOrigin = typeof requestOrigin === "string" && config.corsOrigins.includes(requestOrigin) ? requestOrigin : null;
+      if (typeof requestOrigin === "string") response.setHeader("Vary", "Origin");
+      if (allowedOrigin) {
+        response.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+        response.setHeader("Access-Control-Expose-Headers", "Content-Type, Content-Length, Cache-Control, X-Content-Type-Options");
+      }
+
+      if (request.method === "OPTIONS") {
+        assertHttps(request, config);
+        if (!allowedOrigin) throw new HttpError(403, "VALIDATION", "Origin 不在允许列表");
+        responseStatus = 204;
+        response.writeHead(204, {
+          "Access-Control-Allow-Origin": allowedOrigin,
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Authorization, Content-Type",
+          "Access-Control-Max-Age": "600",
+          Vary: "Origin",
+        });
+        response.end();
+        return;
+      }
+
       assertHttps(request, config);
       authenticate(request);
 

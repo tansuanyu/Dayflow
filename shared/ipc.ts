@@ -101,8 +101,15 @@ export type DayflowDiagnostics = {
 
 export type DayflowDirectoryKind = "data" | "logs" | "backups" | "diagnostics";
 
+declare global {
+  interface Window {
+    __DAYFLOW_MOBILE__?: boolean;
+    __dayflowMediaUrl?: (kind: string, filename: string, thumbnail: boolean) => Promise<string>;
+  }
+}
+
 export type DayflowDesktopBridge = DayflowDataTransport & {
-  environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus; backendMode: "local" | "remote" } | null>;
+  environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus; backendMode: "local" | "remote"; platform?: "desktop" | "mobile" } | null>;
   wallpaperSource: () => Promise<WallpaperFileSource | null>;
   wallpaperPlaybackStatus: (status: "ready" | "error") => void;
   lockStatus: () => Promise<DayflowLockStatus>;

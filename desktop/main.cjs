@@ -505,7 +505,7 @@ else {
     showMainWindow();
   });
 
-  ipcMain.handle("dayflow:environment", (event) => senderIsMain(event) && mainWindow ? { maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen(), firstRun: firstRunVisible, lock: currentLockStatus(), backendMode: dataService?.mode || "local" } : null);
+  ipcMain.handle("dayflow:environment", (event) => senderIsMain(event) && mainWindow ? { maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen(), firstRun: firstRunVisible, lock: currentLockStatus(), backendMode: dataService?.mode || "local", platform: "desktop" } : null);
   ipcMain.handle("dayflow:lock-status", (event) => senderIsMain(event)
     ? ipcResult(() => currentLockStatus())
     : { ok: false, code: "FORBIDDEN", error: "无权读取锁定状态" });

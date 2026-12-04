@@ -12,6 +12,18 @@
 
 > 更新记录按版本从新到旧排列，新版本始终写在文件顶部。
 
+## 3.4.0 — 2026-12-04
+
+- 新增 Android 云端客户端：同一套 React 界面通过 Capacitor 装入 WebView，只读写云端 API，不保存本地数据库，不提供离线写入。
+- 新增独立 Vite 移动构建（`mobile/` + `vite.mobile.config.ts`），复用 `app/page.tsx`、响应式布局与全部任务/项目/成就/图片视图。
+- 手机端通过 `window.dayflowDesktop` 兼容桥接复用现有页面：云端传输、SSE、配置与状态方法由 `mobile/bridge.ts` 提供；桌面专属能力自动隐藏。
+- 访问令牌保存在 Android Keystore（`capacitor-secure-storage-plugin`），服务器地址保存在应用偏好；不写入业务数据或日志。
+- 图片通过带 Bearer 的媒体请求转为 blob URL 显示，兼容 WebView 无法给 `<img>` 附加请求头的问题；封面与成就图片同样适用。
+- 手机端首版隐藏离线地图与按本地目录批量导入，图片使用系统相册单张/多选导入。
+- 服务器新增 CORS 与 OPTIONS 预检，默认允许 `https://localhost`、`capacitor://localhost` 和本地预览地址，可用 `DAYFLOW_CORS_ORIGINS` 覆盖。
+- 新增 `npm run build:mobile`、`npm run android:sync`、`npm run android:apk` 与 Capacitor Android 工程；已生成可安装的 debug APK。
+- 新增移动端 UI/桥接/安全存储/CORS 测试；`tsc`、`eslint`、Web/IPC/Server/移动构建通过。
+
 ## 3.3.0 — 2026-12-04
 
 - 新增可选云端同步：桌面端可在“设置 → 云端同步”填写服务器地址与访问令牌，认证成功后任务、项目、成就、设置、历史和照片元数据全部读写云端 SQLite。

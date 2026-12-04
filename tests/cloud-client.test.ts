@@ -52,6 +52,7 @@ async function withCloudServer(run: (context: { base: string; close: () => Promi
     authFailureLimit: 100,
     authFailureWindowMs: 60_000,
     serverVersion: "test",
+    corsOrigins: ["https://localhost"],
   };
   const server = createCloudHttpServer({ service, config, logger: () => undefined });
   const { port } = await server.listen(0, "127.0.0.1");

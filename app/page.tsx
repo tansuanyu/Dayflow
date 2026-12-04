@@ -10,6 +10,7 @@ import { photosByCapturedAt, type PhotoSortDirection } from "@/shared/photo-sort
 import { resolveDayflowDataTransport } from "./data-transport";
 import { PhotoMap } from "./photo-map";
 import { CloudSyncSettings } from "./cloud-settings";
+import { useAssetUrl } from "./use-asset-url";
 
 type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
 type TaskAction = "complete" | "overcomplete" | "skip" | "reopen";
@@ -168,6 +169,12 @@ const PreviewImage = memo(function PreviewImage({ src, alt, className = "", eage
   );
 });
 
+const AssetImage = memo(function AssetImage({ src, alt, className = "", eager = false }: { src: string | null; alt: string; className?: string; eager?: boolean }) {
+  const resolved = useAssetUrl(src);
+  if (!resolved) return <span className={cn("asset-preview", className)} aria-hidden="true" />;
+  return <PreviewImage src={resolved} alt={alt} className={className} eager={eager} />;
+});
+
 function useGridColumns(elementRef: { current: HTMLElement | null }, minimumColumnWidth: number, gap: number) {
   const [measurement, setMeasurement] = useState({ columns: 1, width: 0 });
   useEffect(() => {
@@ -277,6 +284,7 @@ export default function Home() {
   const [coverVisible, setCoverVisible] = useState(false);
   const [coverClosing, setCoverClosing] = useState(false);
   const [desktopWindow, setDesktopWindow] = useState(false);
+  const [mobileClient, setMobileClient] = useState(false);
   const [showFirstRun, setShowFirstRun] = useState(false);
   const [lockStatus, setLockStatus] = useState<DayflowLockStatus>({
     enabled: false,
@@ -300,13 +308,13 @@ export default function Home() {
   };
 
   const today = todayInTimezone(state.settings.timezone);
-  const remoteMode = backendMode === "remote" || cloudStatus?.mode === "remote";
+  const remoteMode = backendMode === "remote" || cloudStatus?.mode === "remote" || mobileClient;
   const applyState = useCallback((nextState: AppState) => {
     latestState.current = nextState;
     setState(nextState);
     if (!initialCoverResolved.current) {
       initialCoverResolved.current = true;
-      setCoverVisible(nextState.settings.showLaunchCover);
+      setCoverVisible(nextState.settings.showLaunchCover && !window.__DAYFLOW_MOBILE__);
     }
     const taskIds = new Set(nextState.tasks.map((task) => task.id));
     setSelected((current) => {
@@ -397,8 +405,13 @@ export default function Home() {
     void bridge
       .environment()
       .then((environment) => {
-        setDesktopWindow(true);
-        if (!environment) return;
+        if (!environment) {
+          setDesktopWindow(true);
+          return;
+        }
+        const mobile = environment.platform === "mobile";
+        setMobileClient(mobile);
+        setDesktopWindow(!mobile);
         setShowFirstRun(environment.firstRun);
         setLockStatus(environment.lock);
         setBackendMode(environment.backendMode || "local");
@@ -705,7 +718,7 @@ export default function Home() {
               <p>请更新访问令牌，或切换到本地数据继续使用。</p>
             </div>
             <button onClick={() => navigate("settings")}>云端设置</button>
-            <button onClick={() => void switchToLocalData()}>切换到本地</button>
+            {!mobileClient && <button onClick={() => void switchToLocalData()}>切换到本地</button>}
           </div>
         )}
 
@@ -763,6 +776,8 @@ export default function Home() {
                 reflections={state.photoReflections}
                 jobs={state.photoImportJobs}
                 remoteMode={remoteMode}
+                allowMap={!mobileClient}
+                allowBatch={!mobileClient}
                 onOpen={setPhotoViewer}
                 onImport={() => setPhotoEditor(true)}
                 onSelectDirectory={async () => {
@@ -853,6 +868,7 @@ export default function Home() {
             {view === "settings" && (
               <SettingsView
                 state={state}
+                mobile={mobileClient}
                 cloudStatus={cloudStatus}
                 onCloudStatusChange={(status) => {
                   setCloudStatus(status);
@@ -1133,7 +1149,8 @@ function LaunchCover({ state, today, closing, desktopWindow, onClose, onBackgrou
   const todayTasks = active.filter((task) => taskAppearsOn(task, today, today) && !ordinaryOverdue.includes(task) && !completed.includes(task));
   const projectNames = new Map(state.projects.map((project) => [project.id, project.name]));
   const wallpaperMode = desktopWindow && state.settings.coverBackgroundMode === "wallpaper_engine";
-  const background = state.settings.coverBackgroundMode === "image" && state.settings.coverBackgroundPath ? coverAssetUrl(state.settings.coverBackgroundPath) : null;
+  const coverBackgroundUrl = useAssetUrl(state.settings.coverBackgroundMode === "image" && state.settings.coverBackgroundPath ? coverAssetUrl(state.settings.coverBackgroundPath) : null);
+  const background = coverBackgroundUrl || null;
   const remainingAttention = Math.max(0, ordinaryOverdue.length + recurringBacklogs.length - 6);
   const remainingToday = Math.max(0, todayTasks.length - 6);
 
@@ -2074,7 +2091,7 @@ const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOp
     <article className={cn("photo-card-shell", selected && "selected")}>
       <button className="photo-card" onClick={() => selectable ? onSelect?.() : onOpen(photo)}>
         <div className="photo-card-image">
-          <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} eager />
+          <AssetImage src={photoAssetUrl(photo.assetPath, true)} alt={photo.name} eager />
         </div>
         <div className="photo-card-copy">
           <span>{photo.category}</span>
@@ -2093,7 +2110,7 @@ const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOp
   );
 });
 
-function PhotosView({ photos, reflections, jobs, remoteMode = false, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; remoteMode?: boolean; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
+function PhotosView({ photos, reflections, jobs, remoteMode = false, allowMap = true, allowBatch = true, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; remoteMode?: boolean; allowMap?: boolean; allowBatch?: boolean; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [sortDirection, setSortDirection] = useState<PhotoSortDirection>("asc");
@@ -2168,17 +2185,21 @@ function PhotosView({ photos, reflections, jobs, remoteMode = false, onOpen, onI
           }}>
             {selecting ? "退出批量管理" : "批量管理"}
           </button>
-          <button className="secondary" disabled={remoteMode} title={remoteMode ? "云端模式暂不支持按本地目录批量导入，请使用单张导入" : undefined} onClick={() => void startBatch()}>
-            ▤ 批量目录导入
-          </button>
-          <div className="photo-view-switch">
-            <button className={mode === "grid" ? "active" : ""} onClick={() => setMode("grid")}>
-              图片
+          {allowBatch && (
+            <button className="secondary" disabled={remoteMode} title={remoteMode ? "云端模式暂不支持按本地目录批量导入，请使用单张导入" : undefined} onClick={() => void startBatch()}>
+              ▤ 批量目录导入
             </button>
-            <button className={mode === "map" ? "active" : ""} onClick={() => setMode("map")}>
-              地图
-            </button>
-          </div>
+          )}
+          {allowMap && (
+            <div className="photo-view-switch">
+              <button className={mode === "grid" ? "active" : ""} onClick={() => setMode("grid")}>
+                图片
+              </button>
+              <button className={mode === "map" ? "active" : ""} onClick={() => setMode("map")}>
+                地图
+              </button>
+            </div>
+          )}
         </div>
         <div className="photo-category-filters">
           <button className={category === "全部" ? "active" : ""} onClick={() => setCategory("全部")}>
@@ -2238,7 +2259,7 @@ function PhotosView({ photos, reflections, jobs, remoteMode = false, onOpen, onI
           </div>
         </section>
       )}
-      {mode === "map" ? (
+      {mode === "map" && allowMap ? (
         <PhotoMap photos={visible} onOpen={onOpen} />
       ) : visible.length ? (
         <WindowedGrid
@@ -2566,6 +2587,7 @@ function PhotoImportDialog({
 }
 
 export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate, onUpdateCaptureThought, onAddReflection, onUpdateReflection, onDelete }: { photo: Photo; reflections: PhotoReflection[]; categories: string[]; onClose: () => void; onUpdate: (input: Partial<Pick<Photo, "name" | "category" | "capturedAt" | "location" | "latitude" | "longitude">>) => Promise<boolean>; onUpdateCaptureThought: (content: string) => Promise<boolean>; onAddReflection: (content: string, reflectedAt: string) => Promise<boolean>; onUpdateReflection: (reflectionId: string, content: string) => Promise<boolean>; onDelete: () => Promise<boolean> }) {
+  const photoImageUrl = useAssetUrl(photoAssetUrl(photo.assetPath));
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(photo.name);
   const [category, setCategory] = useState(photo.category);
@@ -2633,7 +2655,7 @@ export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate
           ×
         </button>
         <button className="photo-detail-image" type="button" onClick={() => setOriginalOpen(true)} aria-label="打开原图预览">
-          <img src={photoAssetUrl(photo.assetPath)} alt={photo.name} />
+          <img src={photoImageUrl} alt={photo.name} />
           <span>点击查看原图</span>
         </button>
         <div className="photo-detail-body">
@@ -2808,7 +2830,7 @@ export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate
       {originalOpen && (
         <div className="photo-original-overlay" role="dialog" aria-modal="true" aria-label={`${photo.name} 原图`} onMouseDown={(event) => event.target === event.currentTarget && setOriginalOpen(false)}>
           <button className="close photo-original-close" onClick={() => setOriginalOpen(false)}>×</button>
-          <img src={photoAssetUrl(photo.assetPath)} alt={photo.name} />
+          <img src={photoImageUrl} alt={photo.name} />
         </div>
       )}
     </div>
@@ -2817,7 +2839,7 @@ export function PhotoDetails({ photo, reflections, categories, onClose, onUpdate
 
 function AchievementIcon({ achievement, preview, thumbnail = false }: { achievement?: Achievement; preview?: { type: "preset" | "upload"; value: string }; thumbnail?: boolean }) {
   const icon = preview || achievement?.icon || { type: "preset" as const, value: "🏆" };
-  return icon.type === "upload" ? <PreviewImage src={icon.value.startsWith("data:") ? icon.value : achievementAssetUrl(icon.value, thumbnail)} alt="" eager={!thumbnail} /> : <span>{icon.value}</span>;
+  return icon.type === "upload" ? <AssetImage src={icon.value.startsWith("data:") ? icon.value : achievementAssetUrl(icon.value, thumbnail)} alt="" eager={!thumbnail} /> : <span>{icon.value}</span>;
 }
 
 function AchievementsView({ state, onCreate, onView, onEdit, onToggle }: { state: AppState; onCreate: () => void; onView: (achievement: Achievement) => void; onEdit: (achievement: Achievement) => void; onToggle: (achievement: Achievement) => void }) {
@@ -2914,7 +2936,7 @@ function AchievementsView({ state, onCreate, onView, onEdit, onToggle }: { state
               >
                 {achievement.imagePath && (
                   <div className="achievement-cover">
-                    <PreviewImage src={achievementAssetUrl(achievement.imagePath, true)} alt="" />
+                    <AssetImage src={achievementAssetUrl(achievement.imagePath, true)} alt="" />
                   </div>
                 )}
                 <div className="achievement-card-body">
@@ -2994,7 +3016,7 @@ function AchievementDetails({ achievement, onClose }: { achievement: Achievement
         </button>
         {achievement.imagePath && (
           <div className="achievement-detail-cover">
-            <PreviewImage src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} eager />
+            <AssetImage src={achievementAssetUrl(achievement.imagePath)} alt={`${achievement.name}展示图片`} eager />
           </div>
         )}
         <div className="achievement-detail-body">
@@ -3109,6 +3131,7 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
   };
   const iconPreview = iconUpload ? { type: "upload" as const, value: iconUpload } : icon;
   const imagePreview = imageUpload || (imagePath ? achievementAssetUrl(imagePath, true) : null);
+  const imagePreviewUrl = useAssetUrl(imagePreview);
   const selectArchivedPhoto = (photo: Photo) => {
     setImagePath(photo.assetPath);
     setImageUpload(null);
@@ -3205,7 +3228,7 @@ function AchievementEditor({ achievement, photos, onClose, onSave, onDelete }: {
             )}
             {imagePreview ? (
               <div className="achievement-image-preview">
-                <PreviewImage src={imagePreview} alt="成就展示预览" eager />
+                <PreviewImage src={imagePreviewUrl} alt="成就展示预览" eager />
                 <button
                   type="button"
                   onClick={() => {
@@ -3310,7 +3333,7 @@ function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { p
         <div className="achievement-photo-picker-grid" key={`${category}\u0000${normalizedQuery}`}>
           {visible.map((photo) => (
             <button type="button" key={photo.id} className={selectedPath === photo.assetPath ? "active" : ""} onClick={() => onSelect(photo)}>
-              <PreviewImage src={photoAssetUrl(photo.assetPath, true)} alt="" />
+              <AssetImage src={photoAssetUrl(photo.assetPath, true)} alt="" />
               <span>{photo.name}</span>
               <small>{photo.category}</small>
             </button>
@@ -3384,7 +3407,7 @@ function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; 
   );
 }
 
-function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, onCloseBehavior, onShowLaunchCover, onPasswordPromptMode, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; cloudStatus: DayflowCloudStatus | null; onCloudStatusChange: (status: DayflowCloudStatus) => void; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onShowLaunchCover: (enabled: boolean) => Promise<boolean>; onPasswordPromptMode: (mode: AppState["settings"]["passwordPromptMode"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory?: string; name?: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
+function SettingsView({ state, mobile = false, cloudStatus, onCloudStatusChange, onOpenTheme, onCloseBehavior, onShowLaunchCover, onPasswordPromptMode, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; mobile?: boolean; cloudStatus: DayflowCloudStatus | null; onCloudStatusChange: (status: DayflowCloudStatus) => void; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onShowLaunchCover: (enabled: boolean) => Promise<boolean>; onPasswordPromptMode: (mode: AppState["settings"]["passwordPromptMode"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory?: string; name?: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
   const sqliteActive = state.version.startsWith("db:");
   const remoteMode = cloudStatus?.mode === "remote";
   const [diagnostics, setDiagnostics] = useState<DayflowDiagnostics | null>(null);
@@ -3421,10 +3444,12 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
       .catch((error) => setMessage(error instanceof Error ? error.message : "无法读取密码状态"));
   }, [onLockStatusChange]);
   useEffect(() => {
-    refreshDiagnostics();
     refreshBackups();
-    refreshLock();
-  }, [refreshBackups, refreshDiagnostics, refreshLock]);
+    if (!mobile) {
+      refreshDiagnostics();
+      refreshLock();
+    }
+  }, [mobile, refreshBackups, refreshDiagnostics, refreshLock]);
   const openDirectory = async (kind: DayflowDirectoryKind) => {
     try {
       await window.dayflowDesktop?.openDirectory(kind);
@@ -3541,6 +3566,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
           调整主题颜色
         </button>
       </section>
+      {!mobile && (<>
       <section className="panel close-settings-card">
         <div>
           <p className="eyebrow">窗口关闭方式</p>
@@ -3583,6 +3609,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
           ))}
         </div>
       </section>
+      </>)}
 
       <h2 className="settings-section-title">云端同步</h2>
       <CloudSyncSettings
@@ -3592,6 +3619,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
       />
 
       <h2 className="settings-section-title">隐私与数据</h2>
+      {!mobile && (<>
       <section className="panel security-card">
         <div className="security-head">
           <div className="settings-icon">⌁</div>
@@ -3645,6 +3673,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
           )}
         </div>
       </section>
+      </>)}
       <section className="panel settings-card">
         <div className="settings-icon">✓</div>
         <div>
@@ -3702,9 +3731,11 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
           <button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>
             {busy === "backup" ? "正在备份…" : "立即完整备份"}
           </button>
-          <button className="secondary" disabled={remoteMode} title={remoteMode ? "快照保存在云端服务器" : undefined} onClick={() => void openDirectory("backups")}>
-            打开备份目录
-          </button>
+          {!mobile && (
+            <button className="secondary" disabled={remoteMode} title={remoteMode ? "快照保存在云端服务器" : undefined} onClick={() => void openDirectory("backups")}>
+              打开备份目录
+            </button>
+          )}
         </div>
         <div className="backup-list">
           {backups.length ? (
@@ -3766,6 +3797,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
         )}
       </section>
 
+      {!mobile && (<>
       <h2 className="settings-section-title">诊断与自动化</h2>
       <section className="panel diagnostics-card">
         <div className="diagnostics-head">
@@ -3845,6 +3877,7 @@ function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, on
         <p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。云端模式下，命令行与 MCP 仍只操作本地数据，请以桌面端显示的数据为准。</p>
         <code>npm run task -- list --today --json</code>
       </section>
+      </>)}
       {message && (
         <div className="settings-message" role="status">
           {message}

@@ -18,6 +18,7 @@ export type ServerConfig = {
   authFailureLimit: number;
   authFailureWindowMs: number;
   serverVersion: string;
+  corsOrigins: string[];
 };
 
 function parseInteger(value: string | undefined, fallback: number, name: string, minimum: number, maximum: number): number {
@@ -71,5 +72,9 @@ export async function loadServerConfig(env: Record<string, string | undefined> =
     authFailureLimit: parseInteger(env.DAYFLOW_AUTH_FAILURE_LIMIT, 10, "DAYFLOW_AUTH_FAILURE_LIMIT", 1, 1_000),
     authFailureWindowMs: parseInteger(env.DAYFLOW_AUTH_FAILURE_WINDOW_MS, 15 * 60_000, "DAYFLOW_AUTH_FAILURE_WINDOW_MS", 1_000, 24 * 60 * 60_000),
     serverVersion: env.DAYFLOW_SERVER_VERSION?.trim() || "dev",
+    corsOrigins: (env.DAYFLOW_CORS_ORIGINS?.trim() || "https://localhost,capacitor://localhost,http://localhost:5173")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean),
   };
 }
