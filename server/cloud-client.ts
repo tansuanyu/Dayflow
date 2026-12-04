@@ -160,7 +160,10 @@ export function createCloudBackend(options: CloudBackendOptions): CloudBackend {
       return response;
     } catch (error) {
       if (error instanceof CloudRequestError) throw error;
-      const message = controller.signal.aborted ? "云端请求超时" : "无法连接云端服务器";
+      const cause = (error as { cause?: { code?: string } }).cause?.code;
+      const message = controller.signal.aborted
+        ? "云端请求超时"
+        : cause ? `无法连接云端服务器（${cause}）` : "无法连接云端服务器";
       throw new CloudRequestError("NETWORK", message);
     } finally {
       clearTimeout(timer);
@@ -211,7 +214,11 @@ export function createCloudBackend(options: CloudBackendOptions): CloudBackend {
       serverVersion = typeof meta.serverVersion === "string" ? meta.serverVersion : null;
     } catch (error) {
       if (error instanceof CloudRequestError) throw error;
-      throw new CloudRequestError("NETWORK", controller.signal.aborted ? "云端连接超时" : "无法连接云端服务器");
+      const cause = (error as { cause?: { code?: string } }).cause?.code;
+      const message = controller.signal.aborted
+        ? "云端连接超时"
+        : cause ? `无法连接云端服务器（${cause}）` : "无法连接云端服务器";
+      throw new CloudRequestError("NETWORK", message);
     } finally {
       clearTimeout(timer);
     }

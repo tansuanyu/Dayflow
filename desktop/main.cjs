@@ -8,7 +8,7 @@ const { Readable } = require("node:stream");
 const { pathToFileURL } = require("node:url");
 const { currentWallpaperMedia } = require("./wallpaper-engine.cjs");
 const { imageProcessor } = require("../server/image-processor.cjs");
-const { createDataService, createDataBackendManager, createCloudConfigStore, errorCode } = require("./generated/data-ipc.cjs");
+const { createDataService, createDataBackendManager, createCloudBackend, createCloudConfigStore, errorCode } = require("./generated/data-ipc.cjs");
 const { initializeDataDirectory } = require("./runtime-data.cjs");
 const { completeFirstRun, shouldShowFirstRun } = require("./preferences.cjs");
 const { hasPassword, removePassword, setPassword, verifyPassword } = require("./app-lock.cjs");
@@ -666,6 +666,11 @@ else {
         storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
       },
       createLocalService: createDataService,
+      createRemoteClient: (input) => createCloudBackend({
+        ...input,
+        // Chromium's network stack handles this server's TLS path; Node's fetch can be reset by middleboxes.
+        fetchImpl: (url, init) => net.fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+      }),
       cloudConfig: {
         read: () => cloudConfigStore.read(),
         write: (input) => cloudConfigStore.write(input),

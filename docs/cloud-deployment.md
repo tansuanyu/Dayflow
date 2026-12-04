@@ -194,6 +194,7 @@ sudo systemctl restart dayflow-api
 | 桌面端“认证失败” | 令牌是否与服务器文件一致；nginx 是否误加 basic auth |
 | 连接超时 | 8443 是否可达；`curl` 是否走 TLS 1.3；服务是否监听 127.0.0.1:8787 |
 | 413/请求过大 | nginx `client_max_body_size` 与 `DAYFLOW_MAX_BODY_BYTES` |
+| 桌面端“无法连接云端服务器（ECONNRESET）” | 桌面端通过 Electron Chromium 网络栈（`net.fetch`）访问；确认 API、nginx 与证书正常。Windows 系统 `curl` 走 Schannel，其 TLS 失败不能代表应用失败 |
 | 事件不实时 | nginx 缺少 `proxy_buffering off`；检查 `/api/v1/events` |
 | 启动失败 | `journalctl -u dayflow-api -n 100`；锁文件 `/srv/data/apps/dayflow/data/.dayflow-server.lock` |
 | 端口占用 | `ss -tlnp \| grep 8787`；确认没有重复启动 |
