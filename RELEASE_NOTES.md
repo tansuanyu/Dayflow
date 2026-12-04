@@ -20,6 +20,7 @@
 - 访问令牌保存在 Android Keystore（`capacitor-secure-storage-plugin`），服务器地址保存在应用偏好；不写入业务数据或日志。
 - 图片通过带 Bearer 的媒体请求转为 blob URL 显示，兼容 WebView 无法给 `<img>` 附加请求头的问题；封面与成就图片同样适用。
 - 手机端首版隐藏离线地图与按本地目录批量导入，图片使用系统相册单张/多选导入。
+- 手机端修正顶部安全区与正方形新增按钮；重排日历月视图，日期、农历/节气、标签与班休标记不再被截断，月历优先于当日安排显示。
 - 服务器新增 CORS 与 OPTIONS 预检，默认允许 `https://localhost`、`capacitor://localhost` 和本地预览地址，可用 `DAYFLOW_CORS_ORIGINS` 覆盖。
 - 新增 `npm run build:mobile`、`npm run android:sync`、`npm run android:apk` 与 Capacitor Android 工程；已生成可安装的 debug APK。
 - 新增移动端 UI/桥接/安全存储/CORS 测试；`tsc`、`eslint`、Web/IPC/Server/移动构建通过。

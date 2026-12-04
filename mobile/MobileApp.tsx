@@ -33,6 +33,7 @@ export function MobileApp() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     if (Capacitor.getPlatform() === "android") {
+      void StatusBar.setOverlaysWebView({ overlay: false });
       void StatusBar.setBackgroundColor({ color: "#167d72" });
       void StatusBar.setStyle({ style: Style.Dark });
     }
