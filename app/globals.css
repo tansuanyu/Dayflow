@@ -385,3 +385,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* Cloud sync settings */
+.cloud-settings-card { grid-column: 1 / -1; }
+.cloud-status-list { margin-top: 14px; }
+.cloud-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+.cloud-acknowledge { display: flex; align-items: flex-start; gap: 9px; margin: 14px 0 2px; color: #5f6f6b; font-size: 13px; line-height: 1.5; }
+.cloud-acknowledge input { margin-top: 2px; }
+.cloud-note { margin: 12px 0 0; color: #7b8885; font-size: 12px; line-height: 1.65; }
+@media (max-width: 820px) {
+  .cloud-fields { grid-template-columns: 1fr; }
+}

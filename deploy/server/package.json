@@ -1,0 +1,13 @@
+{
+  "name": "dayflow-server-runtime",
+  "private": true,
+  "version": "3.3.0",
+  "description": "Runtime dependencies for the Dayflow cloud API",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "exif-reader": "^2.0.3",
+    "sharp": "0.35.3"
+  }
+}

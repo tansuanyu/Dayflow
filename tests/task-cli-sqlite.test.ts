@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp } from "node:fs/promises";
 import path from "node:path";
-import { createDesktopDataService } from "../desktop/data-ipc";
+import { createDataService } from "../server/data-service";
 import { createTemporaryDirectory } from "./temporary-directory";
 
 const execFileAsync = promisify(execFile);
@@ -39,7 +39,7 @@ test("迁移脚本激活 marker 后 Agent CLI 与桌面端读取同一 SQLite �
   ], { cwd: path.resolve("."), env: environment, windowsHide: true });
   assert.equal((JSON.parse(listed.stdout) as { title: string }[]).some((task) => task.title === "SQLite CLI 联调任务"), true);
 
-  const reopenedService = await createDesktopDataService({ dataDir, backupRoot, watchFiles: false });
+  const reopenedService = await createDataService({ dataDir, backupRoot, watchFiles: false });
   try {
     assert.equal(reopenedService.getState().tasks.some((task) => task.title === "SQLite CLI 联调任务"), true);
   } finally {

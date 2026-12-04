@@ -38,8 +38,12 @@ yarn-error.log*
 next-env.d.ts
 *.tsbuildinfo
 /dist/
+/dist-server/
 /release/
 /release-*/
+/server-data/
+/server-backups/
+/deploy/secrets/
 /.wrangler/
 /outputs/
 /work/

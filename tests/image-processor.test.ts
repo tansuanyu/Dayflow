@@ -4,7 +4,7 @@ import test from "node:test";
 import sharp from "sharp";
 
 const require = createRequire(import.meta.url);
-const { imageProcessor } = require("../desktop/image-processor.cjs") as {
+const { imageProcessor } = require("../server/image-processor.cjs") as {
   imageProcessor: { validate(content: Buffer): Promise<{ width: number; height: number; capturedAt: string | null; latitude: number | null; longitude: number | null }>; thumbnail(content: Buffer, kind: "icon" | "cover" | "photo-grid"): Promise<Buffer> };
 };
 

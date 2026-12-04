@@ -115,9 +115,11 @@ dayflow_get_task({ id: "task_xxx" })
 
 图片二进制导入仍只通过 Dayflow 页面完成。MCP 不接收 Base64 或本地文件路径，也不删除、覆盖原图；Agent 可以在图片已经归档后补充元数据、追加感想或编辑已有感想文字。
 
-## 6. 与未来 Linux 服务的衔接
+## 6. 与远程服务的衔接
 
-当前 MCP 是本地 stdio 进程，内部调用本机 Dayflow 仓储。Linux 后端完成后，应把同一套工具契约部署为 Streamable HTTP MCP，Windows 端只需要替换连接配置：
+当前 MCP 是本地 stdio 进程，内部调用本机 Dayflow 仓储。Dayflow 3.3.0 的云端同步只覆盖桌面端业务数据（HTTPS API v1 + SSE），**尚未开放远程 MCP**；云端模式下桌面端读写服务器 SQLite，而本条 MCP 仍读取本机数据，两者可能不一致。
+
+后续如开放远程 MCP，应把同一套工具契约部署为 Streamable HTTP MCP，Windows 端只需要替换连接配置：
 
 ```toml
 [mcp_servers.dayflow]
@@ -127,4 +129,4 @@ required = true
 default_tools_approval_mode = "writes"
 ```
 
-Tailscale 负责私网可达和 HTTPS，Dayflow 仍必须使用独立应用令牌和版本门禁。Agent、前端和 MCP 都不应通过 SMB/NFS/网络盘直接打开服务器上的 SQLite。
+远程服务仍必须使用独立应用令牌和版本门禁。Agent、前端和 MCP 都不应通过 SMB/NFS/网络盘直接打开服务器上的 SQLite。

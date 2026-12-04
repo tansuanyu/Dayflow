@@ -1,5 +1,7 @@
 # Dayflow 数据库迁移到 Linux/Tailscale 操作指南
 
+> 3.3.0 说明：云端同步默认从空库开始，桌面端不会自动上传本地数据；当前部署步骤见 [`cloud-deployment.md`](cloud-deployment.md)。本指南仍适用于需要把既有本地数据迁移到服务器的场景。
+
 ## 1. 目标架构
 
 ```text

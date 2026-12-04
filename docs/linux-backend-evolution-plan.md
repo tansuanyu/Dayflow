@@ -1,6 +1,6 @@
 # Dayflow Linux 后端演进方案
 
-状态：后续计划；当前只预留边界，不启用网络服务。
+状态：第一阶段已在 3.3.0 实现。桌面端可选择云端模式，通过 HTTPS API v1（状态、语义命令、SSE、媒体）访问由单个 Node 进程持有的服务器 SQLite；部署使用 systemd + 现有 nginx（`docs/cloud-deployment.md`）。离线写入队列、浏览器客户端、远程 MCP、分块上传和 Tailscale 专用部署仍属于后续阶段。
 
 ## 目标形态
 

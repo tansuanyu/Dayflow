@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process uses CommonJS for broad Windows runtime compatibility */
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, session, shell, Tray } = require("electron");
 const { createHash } = require("node:crypto");
 const { createServer } = require("node:net");
 const { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } = require("node:fs");
@@ -7,8 +7,8 @@ const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pathToFileURL } = require("node:url");
 const { currentWallpaperMedia } = require("./wallpaper-engine.cjs");
-const { imageProcessor } = require("./image-processor.cjs");
-const { createDesktopDataService, errorCode } = require("./generated/data-ipc.cjs");
+const { imageProcessor } = require("../server/image-processor.cjs");
+const { createDataService, createDataBackendManager, createCloudConfigStore, errorCode } = require("./generated/data-ipc.cjs");
 const { initializeDataDirectory } = require("./runtime-data.cjs");
 const { completeFirstRun, shouldShowFirstRun } = require("./preferences.cjs");
 const { hasPassword, removePassword, setPassword, verifyPassword } = require("./app-lock.cjs");
@@ -48,6 +48,7 @@ let activeWallpaperMedia = null;
 let dataService = null;
 let rendererWorker = null;
 let unsubscribeData = null;
+let unsubscribeCloudStatus = null;
 let initialDataReadLogged = false;
 let isQuitting = false;
 let closePromptPending = false;
@@ -397,7 +398,8 @@ function ipcResult(operation) {
   return Promise.resolve().then(operation).then(
     (value) => ({ ok: true, value }),
     (error) => {
-      const appCode = error && typeof error === "object" && ["VALIDATION", "AUTHENTICATION", "RATE_LIMIT"].includes(error.code) ? error.code : null;
+      const knownCodes = ["VALIDATION", "AUTHENTICATION", "RATE_LIMIT", "CONFLICT", "NOT_FOUND", "NETWORK", "INTERNAL", "FORBIDDEN"];
+      const appCode = error && typeof error === "object" && typeof error.code === "string" && knownCodes.includes(error.code) ? error.code : null;
       const code = appCode || errorCode(error);
       if (code === "INTERNAL") logWindow(`Data IPC error: ${error instanceof Error ? error.stack || error.message : String(error)}`);
       return { ok: false, code, error: error instanceof Error ? error.message : "Dayflow 数据操作失败" };
@@ -423,10 +425,14 @@ function collectDiagnostics() {
     dataDir: activeDataDir,
     logsDir,
     backupsDir,
-    backendMode: "local",
+    backendMode: dataService?.mode || "local",
     storageEngine: dataService?.storageMode || "yaml",
     storageSource: dataService?.storageSource || "default",
-    databasePath: dataService?.databasePath || path.join(activeDataDir, "dayflow.sqlite3"),
+    databasePath: dataService?.mode === "remote" ? "" : dataService?.databasePath || path.join(activeDataDir, "dayflow.sqlite3"),
+    cloud: dataService ? (() => {
+      const status = dataService.getStatus();
+      return { endpoint: status.endpoint, connection: status.connection, lastError: status.lastError };
+    })() : undefined,
     directWallpaperPlayback: true,
     appLockEnabled: hasPassword(appLockPath),
     wallpaper,
@@ -441,11 +447,11 @@ function recentRuntimeLog(maximumLines = 120) {
 
 function configureDataIpc() {
   ipcMain.handle("dayflow:data-state", (event) => senderIsMain(event)
-    ? ipcResult(() => {
-      const state = dataService.getState();
+    ? ipcResult(async () => {
+      const state = await dataService.readState();
       if (!initialDataReadLogged) {
         initialDataReadLogged = true;
-        logWindow(`Data IPC ready: version=${state.version}`);
+        logWindow(`Data IPC ready: version=${state.version} mode=${dataService.mode}`);
       }
       return state;
     })
@@ -462,6 +468,10 @@ function configureDataIpc() {
     : { ok: false, code: "FORBIDDEN", error: "无权修改 Dayflow 数据" });
   unsubscribeData = dataService.subscribe((state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("dayflow:data-state-changed", state);
+  });
+  unsubscribeCloudStatus = dataService.subscribeStatus((status) => {
+    logWindow(`Cloud status: ${status.mode}/${status.connection}${status.lastError ? ` (${status.lastError})` : ""}`);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("dayflow:cloud-status-changed", status);
   });
 }
 
@@ -495,7 +505,7 @@ else {
     showMainWindow();
   });
 
-  ipcMain.handle("dayflow:environment", (event) => senderIsMain(event) && mainWindow ? { maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen(), firstRun: firstRunVisible, lock: currentLockStatus() } : null);
+  ipcMain.handle("dayflow:environment", (event) => senderIsMain(event) && mainWindow ? { maximized: mainWindow.isMaximized(), fullscreen: mainWindow.isFullScreen(), firstRun: firstRunVisible, lock: currentLockStatus(), backendMode: dataService?.mode || "local" } : null);
   ipcMain.handle("dayflow:lock-status", (event) => senderIsMain(event)
     ? ipcResult(() => currentLockStatus())
     : { ok: false, code: "FORBIDDEN", error: "无权读取锁定状态" });
@@ -514,6 +524,32 @@ else {
       return currentLockStatus();
     })
     : { ok: false, code: "FORBIDDEN", error: "无权修改应用密码" });
+  function cloudInput(input) {
+    if (!input || typeof input !== "object" || typeof input.endpoint !== "string" || typeof input.token !== "string") {
+      const error = new Error("云端连接参数无效");
+      error.code = "VALIDATION";
+      throw error;
+    }
+    return { endpoint: input.endpoint, token: input.token };
+  }
+  ipcMain.handle("dayflow:cloud-status", (event) => senderIsMain(event)
+    ? ipcResult(() => dataService.getStatus())
+    : { ok: false, code: "FORBIDDEN", error: "无权读取云端状态" });
+  ipcMain.handle("dayflow:cloud-test", (event, input) => senderIsMain(event)
+    ? ipcResult(() => dataService.testCloud(cloudInput(input)))
+    : { ok: false, code: "FORBIDDEN", error: "无权测试云端连接" });
+  ipcMain.handle("dayflow:cloud-configure", (event, input) => senderIsMain(event)
+    ? ipcResult(() => dataService.configureCloud(cloudInput(input)))
+    : { ok: false, code: "FORBIDDEN", error: "无权配置云端连接" });
+  ipcMain.handle("dayflow:cloud-disconnect", (event) => senderIsMain(event)
+    ? ipcResult(() => dataService.disconnectCloud())
+    : { ok: false, code: "FORBIDDEN", error: "无权断开云端连接" });
+  ipcMain.handle("dayflow:cloud-switch-local", (event) => senderIsMain(event)
+    ? ipcResult(() => dataService.switchToLocal())
+    : { ok: false, code: "FORBIDDEN", error: "无权切换数据模式" });
+  ipcMain.handle("dayflow:cloud-retry", (event) => senderIsMain(event)
+    ? ipcResult(() => dataService.retryCloud())
+    : { ok: false, code: "FORBIDDEN", error: "无权重试云端连接" });
   ipcMain.handle("dayflow:diagnostics", (event) => senderIsMain(event)
     ? ipcResult(() => collectDiagnostics())
     : { ok: false, code: "FORBIDDEN", error: "无权读取运行诊断" });
@@ -605,23 +641,40 @@ else {
     let dataDir = configuredDataDir ? path.resolve(configuredDataDir) : path.join(userDataRoot, "data");
     let initializationKind = "configured";
     if (!configuredDataDir) {
-      const initialization = initializeDataDirectory({
-        targetDir: dataDir,
-        migrationSourceDir: app.isPackaged ? null : path.join(root, "data"),
-        defaultSourceDir: defaultDataDir,
-      });
-      dataDir = initialization.dataDir;
-      initializationKind = initialization.kind;
-      logWindow(`User data ${initialization.kind}: ${dataDir}`);
+      try {
+        const initialization = initializeDataDirectory({
+          targetDir: dataDir,
+          migrationSourceDir: app.isPackaged ? null : path.join(root, "data"),
+          defaultSourceDir: defaultDataDir,
+        });
+        dataDir = initialization.dataDir;
+        initializationKind = initialization.kind;
+        logWindow(`User data ${initialization.kind}: ${dataDir}`);
+      } catch (error) {
+        initializationKind = "unavailable";
+        logWindow(`Local data unavailable: ${error instanceof Error ? error.stack || error.message : String(error)}`);
+      }
     }
     activeDataDir = dataDir;
     firstRunVisible = shouldShowFirstRun(preferencesPath, initializationKind === "initialized");
-    dataService = await createDesktopDataService({
-      dataDir,
-      backupRoot: backupsDir,
-      imageProcessor,
-      storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
+    const cloudConfigStore = createCloudConfigStore({ userDataRoot, safeStorage });
+    dataService = createDataBackendManager({
+      localServiceOptions: {
+        dataDir,
+        backupRoot: backupsDir,
+        imageProcessor,
+        storageMode: process.env.DAYFLOW_STORAGE === "sqlite" || process.env.DAYFLOW_STORAGE === "yaml" ? process.env.DAYFLOW_STORAGE : undefined,
+      },
+      createLocalService: createDataService,
+      cloudConfig: {
+        read: () => cloudConfigStore.read(),
+        write: (input) => cloudConfigStore.write(input),
+        clear: () => cloudConfigStore.clear(),
+      },
+      logger: (line) => logWindow(line),
     });
+    await dataService.start();
+    logWindow(`Data backend: mode=${dataService.mode} connection=${dataService.getStatus().connection}`);
     if (hasPassword(appLockPath) && !dataService.getState().settings.showLaunchCover) {
       const current = dataService.getState();
       await dataService.execute({ type: "settings.showLaunchCover", enabled: true, version: current.version });
@@ -651,6 +704,8 @@ else {
     tray = undefined;
     unsubscribeData?.();
     unsubscribeData = null;
+    unsubscribeCloudStatus?.();
+    unsubscribeCloudStatus = null;
     dataService?.dispose();
     dataService = null;
     controlServer?.close();

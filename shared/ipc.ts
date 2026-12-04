@@ -55,6 +55,24 @@ export type DayflowBackupSummary = {
   reason?: string;
 };
 
+export type DayflowCloudConnection = "unconfigured" | "connecting" | "connected" | "reconnecting" | "auth_failed" | "fallback" | "local";
+
+export type DayflowCloudStatus = {
+  configured: boolean;
+  mode: "local" | "remote";
+  connection: DayflowCloudConnection;
+  endpoint: string | null;
+  lastError: string | null;
+  lastConnectedAt: string | null;
+  nextRetryAt: string | null;
+  serverVersion: string | null;
+  tokenStored: boolean;
+};
+
+export type DayflowCloudTestInput = { endpoint: string; token: string };
+
+export type DayflowCloudTestResult = { serverVersion: string | null; latencyMs: number; stateVersion: string };
+
 export type WallpaperFileSource =
   | { available: true; kind: "video" | "image"; url: string }
   | { available: false; reason: string };
@@ -71,24 +89,32 @@ export type DayflowDiagnostics = {
   dataDir: string;
   logsDir: string;
   backupsDir: string;
-  backendMode: "local";
+  backendMode: "local" | "remote";
   storageEngine: "yaml" | "sqlite";
-  storageSource: "default" | "marker" | "environment";
+  storageSource: "default" | "marker" | "environment" | "remote";
   databasePath: string;
   directWallpaperPlayback: boolean;
   appLockEnabled: boolean;
   wallpaper: { available: boolean; sourceType: string; reason?: string };
+  cloud?: { endpoint: string | null; connection: DayflowCloudConnection; lastError: string | null };
 };
 
 export type DayflowDirectoryKind = "data" | "logs" | "backups" | "diagnostics";
 
 export type DayflowDesktopBridge = DayflowDataTransport & {
-  environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus } | null>;
+  environment: () => Promise<{ maximized: boolean; fullscreen: boolean; firstRun: boolean; lock: DayflowLockStatus; backendMode: "local" | "remote" } | null>;
   wallpaperSource: () => Promise<WallpaperFileSource | null>;
   wallpaperPlaybackStatus: (status: "ready" | "error") => void;
   lockStatus: () => Promise<DayflowLockStatus>;
   unlock: (password: string) => Promise<DayflowLockStatus>;
   setLockPassword: (input: { currentPassword?: string; newPassword: string | null }) => Promise<DayflowLockStatus>;
+  cloudStatus: () => Promise<DayflowCloudStatus>;
+  cloudTest: (input: DayflowCloudTestInput) => Promise<DayflowCloudTestResult>;
+  cloudConfigure: (input: DayflowCloudTestInput) => Promise<DayflowCloudStatus>;
+  cloudDisconnect: () => Promise<DayflowCloudStatus>;
+  cloudSwitchToLocal: () => Promise<DayflowCloudStatus>;
+  cloudRetry: () => Promise<DayflowCloudStatus>;
+  onCloudStatus: (listener: (status: DayflowCloudStatus) => void) => () => void;
   onCloseRequested: (listener: () => void) => () => void;
   onShowCover: (listener: (status: DayflowLockStatus) => void) => () => void;
   respondToClose: (input: { action: "tray" | "quit" | "cancel"; remember: boolean }) => Promise<boolean>;

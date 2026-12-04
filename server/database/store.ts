@@ -132,6 +132,14 @@ export class SqliteDataStore {
     return readAppStateFromDatabase(this.database);
   }
 
+  get version(): string {
+    return this.database.version;
+  }
+
+  get schemaVersion(): number {
+    return this.database.schemaVersion;
+  }
+
   subscribe(listener: (state: AppState) => void) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

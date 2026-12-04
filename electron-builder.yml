@@ -18,7 +18,7 @@ files:
   - desktop/runtime-support.cjs
   - desktop/preferences.cjs
   - desktop/app-lock.cjs
-  - desktop/image-processor.cjs
+  - server/image-processor.cjs
   - desktop/map-resource.cjs
   - desktop/generated/data-ipc.cjs
   - package.json

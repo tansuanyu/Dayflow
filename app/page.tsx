@@ -5,10 +5,11 @@ import { CSSProperties, FormEvent, memo, ReactNode, useCallback, useEffect, useM
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
-import type { DayflowBackupSummary, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
+import type { DayflowBackupSummary, DayflowCloudStatus, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
 import { photosByCapturedAt, type PhotoSortDirection } from "@/shared/photo-sort";
 import { resolveDayflowDataTransport } from "./data-transport";
 import { PhotoMap } from "./photo-map";
+import { CloudSyncSettings } from "./cloud-settings";
 
 type View = "today" | "tasks" | "calendar" | "cycles" | "photos" | "achievements" | "projects" | "settings";
 type TaskAction = "complete" | "overcomplete" | "skip" | "reopen";
@@ -281,6 +282,8 @@ export default function Home() {
     enabled: false,
     locked: false,
   });
+  const [cloudStatus, setCloudStatus] = useState<DayflowCloudStatus | null>(null);
+  const [backendMode, setBackendMode] = useState<"local" | "remote">("local");
   const [unlockVisible, setUnlockVisible] = useState(false);
   const [themePickerVisible, setThemePickerVisible] = useState(false);
   const [closeDialogVisible, setCloseDialogVisible] = useState(false);
@@ -297,6 +300,7 @@ export default function Home() {
   };
 
   const today = todayInTimezone(state.settings.timezone);
+  const remoteMode = backendMode === "remote" || cloudStatus?.mode === "remote";
   const applyState = useCallback((nextState: AppState) => {
     latestState.current = nextState;
     setState(nextState);
@@ -379,6 +383,17 @@ export default function Home() {
       setCoverClosing(false);
       setCoverVisible(true);
     });
+    const unsubscribeCloud = bridge.onCloudStatus((status) => {
+      setCloudStatus(status);
+      setBackendMode(status.mode);
+    });
+    void bridge
+      .cloudStatus()
+      .then((status) => {
+        setCloudStatus(status);
+        setBackendMode(status.mode);
+      })
+      .catch(() => undefined);
     void bridge
       .environment()
       .then((environment) => {
@@ -386,11 +401,13 @@ export default function Home() {
         if (!environment) return;
         setShowFirstRun(environment.firstRun);
         setLockStatus(environment.lock);
+        setBackendMode(environment.backendMode || "local");
       })
       .catch(() => setDesktopWindow(true));
     return () => {
       unsubscribeClose();
       unsubscribeShowCover();
+      unsubscribeCloud();
     };
   }, []);
 
@@ -418,6 +435,7 @@ export default function Home() {
   }
 
   useEffect(() => {
+    if (remoteMode) return;
     const job = state.photoImportJobs.find((item) => item.status === "active" && item.pending > 0 && !cancellingPhotoJobs.current.has(item.id));
     if (!job) return;
     const timer = window.setTimeout(() => {
@@ -436,7 +454,7 @@ export default function Home() {
     return () => window.clearTimeout(timer);
     // Duplicate state broadcasts may replace this timer; processing is marked busy only after it actually starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.photoImportJobs, state.version]);
+  }, [state.photoImportJobs, state.version, remoteMode]);
 
   const act = async (fn: () => Promise<unknown>, success: string) => {
     try {
@@ -549,6 +567,28 @@ export default function Home() {
       mode === "wallpaper_engine" ? "已切换到壁纸源文件直读" : dataUrl ? "封面背景已更新" : "已恢复默认背景",
     );
   const setThemeColor = (color: string) => act(() => executeData({ type: "settings.themeColor", color }), "Dayflow 主题颜色已更新");
+  const retryCloudConnection = () =>
+    act(
+      async () => {
+        const status = await window.dayflowDesktop?.cloudRetry();
+        if (status) {
+          setCloudStatus(status);
+          setBackendMode(status.mode);
+        }
+      },
+      "云端已重新连接",
+    );
+  const switchToLocalData = () =>
+    act(
+      async () => {
+        const status = await window.dayflowDesktop?.cloudSwitchToLocal();
+        if (status) {
+          setCloudStatus(status);
+          setBackendMode(status.mode);
+        }
+      },
+      "已切换到本地数据",
+    );
   const themeStyle = themeVariables(state.settings.themeColor) as CSSProperties;
   return (
     <div className={cn("app-shell", desktopWindow && "desktop-window")} style={themeStyle}>
@@ -585,7 +625,11 @@ export default function Home() {
         </button>
         <div className="sidebar-foot">
           <span className={cn("status-dot", !connectionError && "online")} />
-          {connectionError ? "等待数据服务" : "本地文件已连接"}
+          {connectionError
+            ? "等待数据服务"
+            : remoteMode
+              ? cloudStatus?.connection === "reconnecting" ? "云端重连中" : "云端已连接"
+              : cloudStatus?.connection === "fallback" ? "本地数据 · 云端不可用" : "本地数据"}
         </div>
       </aside>
 
@@ -627,6 +671,41 @@ export default function Home() {
                 <p key={error}>{error}</p>
               ))}
             </div>
+          </div>
+        )}
+        {cloudStatus?.connection === "fallback" && (
+          <div className="notice warning">
+            <span>☁</span>
+            <div>
+              <strong>云端不可用，当前使用本地数据</strong>
+              <p>{cloudStatus.lastError || "云端与本地是两套独立数据，不会自动合并。"}</p>
+            </div>
+            <button onClick={() => navigate("settings")}>云端设置</button>
+            <button onClick={() => void retryCloudConnection()}>重试</button>
+          </div>
+        )}
+        {cloudStatus?.connection === "reconnecting" && (
+          <div className="notice warning">
+            <span>↻</span>
+            <div>
+              <strong>云端连接中断，正在重试</strong>
+              <p>
+                当前仍为云端数据，写入可能失败。
+                {cloudStatus.nextRetryAt ? `下次重试：${new Date(cloudStatus.nextRetryAt).toLocaleTimeString("zh-CN")}` : ""}
+              </p>
+            </div>
+            <button onClick={() => void retryCloudConnection()}>立即重试</button>
+          </div>
+        )}
+        {cloudStatus?.connection === "auth_failed" && (
+          <div className="notice error">
+            <span>!</span>
+            <div>
+              <strong>云端认证失败</strong>
+              <p>请更新访问令牌，或切换到本地数据继续使用。</p>
+            </div>
+            <button onClick={() => navigate("settings")}>云端设置</button>
+            <button onClick={() => void switchToLocalData()}>切换到本地</button>
           </div>
         )}
 
@@ -683,6 +762,7 @@ export default function Home() {
                 photos={state.photos}
                 reflections={state.photoReflections}
                 jobs={state.photoImportJobs}
+                remoteMode={remoteMode}
                 onOpen={setPhotoViewer}
                 onImport={() => setPhotoEditor(true)}
                 onSelectDirectory={async () => {
@@ -773,12 +853,17 @@ export default function Home() {
             {view === "settings" && (
               <SettingsView
                 state={state}
+                cloudStatus={cloudStatus}
+                onCloudStatusChange={(status) => {
+                  setCloudStatus(status);
+                  setBackendMode(status.mode);
+                }}
                 onOpenTheme={() => setThemePickerVisible(true)}
                 onCloseBehavior={(behavior) => act(() => executeData({ type: "settings.closeBehavior", behavior }), "窗口关闭方式已更新")}
                 onShowLaunchCover={(enabled) => act(() => executeData({ type: "settings.showLaunchCover", enabled }), enabled ? "启动时将进入封面" : "启动时将直接进入今日页面")}
                 onPasswordPromptMode={(mode) => act(() => executeData({ type: "settings.passwordPromptMode", mode }), mode === "tray_restore" ? "从托盘打开时将重新确认密码" : "每次启动只确认一次密码")}
                 onLockStatusChange={setLockStatus}
-                onValidate={() => void act(() => executeData({ type: "validate" }), "所有 YAML 文件均有效")}
+                onValidate={() => void act(() => executeData({ type: "validate" }), "数据校验通过")}
                 onBackup={() =>
                   executeData({ type: "maintenance.createBackup" }) as Promise<{
                     directory: string;
@@ -2008,7 +2093,7 @@ const PhotoGridCard = memo(function PhotoGridCard({ photo, reflectionCount, onOp
   );
 });
 
-function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
+function PhotosView({ photos, reflections, jobs, remoteMode = false, onOpen, onImport, onSelectDirectory, onBatchStart, onBatchStatus, onBatchCancel, onBatchDismiss, onBatchDelete }: { photos: Photo[]; reflections: PhotoReflection[]; jobs: PhotoImportJob[]; remoteMode?: boolean; onOpen: (photo: Photo) => void; onImport: () => void; onSelectDirectory: () => Promise<string | null>; onBatchStart: (directory: string, category: string) => Promise<PhotoBatchStartResult>; onBatchStatus: (job: PhotoImportJob, action: "pause" | "resume") => Promise<boolean>; onBatchCancel: (job: PhotoImportJob) => Promise<boolean>; onBatchDismiss: (job: PhotoImportJob) => Promise<boolean>; onBatchDelete: (ids: string[]) => Promise<boolean> }) {
   const [category, setCategory] = useState("全部");
   const [mode, setMode] = useState<"grid" | "map">("grid");
   const [sortDirection, setSortDirection] = useState<PhotoSortDirection>("asc");
@@ -2050,6 +2135,7 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
     }
   };
   const startBatch = async () => {
+    if (remoteMode) return;
     const directory = await onSelectDirectory();
     if (!directory) return;
     setBatchDialog({ directory, jobId: null });
@@ -2082,7 +2168,7 @@ function PhotosView({ photos, reflections, jobs, onOpen, onImport, onSelectDirec
           }}>
             {selecting ? "退出批量管理" : "批量管理"}
           </button>
-          <button className="secondary" onClick={() => void startBatch()}>
+          <button className="secondary" disabled={remoteMode} title={remoteMode ? "云端模式暂不支持按本地目录批量导入，请使用单张导入" : undefined} onClick={() => void startBatch()}>
             ▤ 批量目录导入
           </button>
           <div className="photo-view-switch">
@@ -3298,8 +3384,9 @@ function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; 
   );
 }
 
-function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, onPasswordPromptMode, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onShowLaunchCover: (enabled: boolean) => Promise<boolean>; onPasswordPromptMode: (mode: AppState["settings"]["passwordPromptMode"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
+function SettingsView({ state, cloudStatus, onCloudStatusChange, onOpenTheme, onCloseBehavior, onShowLaunchCover, onPasswordPromptMode, onLockStatusChange, onValidate, onBackup, onRestore }: { state: AppState; cloudStatus: DayflowCloudStatus | null; onCloudStatusChange: (status: DayflowCloudStatus) => void; onOpenTheme: () => void; onCloseBehavior: (behavior: AppState["settings"]["closeBehavior"]) => Promise<boolean>; onShowLaunchCover: (enabled: boolean) => Promise<boolean>; onPasswordPromptMode: (mode: AppState["settings"]["passwordPromptMode"]) => Promise<boolean>; onLockStatusChange: (status: DayflowLockStatus) => void; onValidate: () => void; onBackup: () => Promise<{ directory?: string; name?: string }>; onRestore: (name: string) => Promise<{ safetyBackup: { name: string }; version: string }> }) {
   const sqliteActive = state.version.startsWith("db:");
+  const remoteMode = cloudStatus?.mode === "remote";
   const [diagnostics, setDiagnostics] = useState<DayflowDiagnostics | null>(null);
   const [backups, setBackups] = useState<DayflowBackupSummary[]>([]);
   const [restoreCandidate, setRestoreCandidate] = useState<string | null>(null);
@@ -3350,7 +3437,7 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
     setMessage("");
     try {
       const result = await onBackup();
-      setMessage(`完整备份已创建：${result.directory}`);
+      setMessage(result.directory ? `完整备份已创建：${result.directory}` : `云端完整备份已创建：${result.name || "快照"}`);
       refreshBackups();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "完整备份失败");
@@ -3497,6 +3584,13 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
         </div>
       </section>
 
+      <h2 className="settings-section-title">云端同步</h2>
+      <CloudSyncSettings
+        status={cloudStatus}
+        onStatusChange={onCloudStatusChange}
+        onError={(text) => setMessage(text)}
+      />
+
       <h2 className="settings-section-title">隐私与数据</h2>
       <section className="panel security-card">
         <div className="security-head">
@@ -3555,15 +3649,21 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
         <div className="settings-icon">✓</div>
         <div>
           <p className="eyebrow">数据状态</p>
-          <h2>{sqliteActive ? "SQLite 数据库连接正常" : "YAML 文件连接正常"}</h2>
-          <p>{sqliteActive ? "任务、项目、成就、设置和历史记录由本地事务数据库保存。" : "任务、项目、成就、设置和历史记录均由本地文件保存。"}</p>
+          <h2>{remoteMode ? "云端 SQLite 同步正常" : sqliteActive ? "SQLite 数据库连接正常" : "YAML 文件连接正常"}</h2>
+          <p>
+            {remoteMode
+              ? "任务、项目、成就、设置和历史记录由云端服务器保存，本机不保存业务数据的写入副本。"
+              : sqliteActive
+                ? "任务、项目、成就、设置和历史记录由本地事务数据库保存。"
+                : "任务、项目、成就、设置和历史记录均由本地文件保存。"}
+          </p>
         </div>
         <button className="secondary" onClick={onValidate}>
           立即校验
         </button>
       </section>
       <section className="panel settings-list">
-        <h2>本地配置</h2>
+        <h2>{remoteMode ? "连接配置" : "本地配置"}</h2>
         <div>
           <span>时区</span>
           <strong>{state.settings.timezone}</strong>
@@ -3580,21 +3680,29 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
           <span>数据版本</span>
           <code>{state.version}</code>
         </div>
+        {remoteMode && cloudStatus?.endpoint && (
+          <div>
+            <span>云端服务器</span>
+            <code title={cloudStatus.endpoint}>{cloudStatus.endpoint}</code>
+          </div>
+        )}
       </section>
 
       <h2 className="settings-section-title">备份与维护</h2>
       <section className="panel backup-card">
-        <p className="eyebrow">完整快照 · 最多 5 份</p>
+        <p className="eyebrow">{remoteMode ? "云端完整快照 · 最多 5 份" : "完整快照 · 最多 5 份"}</p>
         <h2>备份与恢复全部数据</h2>
         <p>
+          {remoteMode ? "快照由云端服务器生成，包含 SQLite 数据库和上传资源；恢复前仍会自动保存当前状态。" : <>
           快照包含{sqliteActive ? "SQLite 数据库" : "五个 YAML 文件"}
           和上传资源；新增第 6 份时自动删除最早的一份。恢复前还会自动保存当前状态。
+          </>}
         </p>
         <div className="settings-actions">
           <button className="primary" disabled={busy !== null} onClick={() => void createBackup()}>
             {busy === "backup" ? "正在备份…" : "立即完整备份"}
           </button>
-          <button className="secondary" onClick={() => void openDirectory("backups")}>
+          <button className="secondary" disabled={remoteMode} title={remoteMode ? "快照保存在云端服务器" : undefined} onClick={() => void openDirectory("backups")}>
             打开备份目录
           </button>
         </div>
@@ -3634,17 +3742,28 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
         </div>
       </section>
       <section className="panel file-list">
-        <h2>唯一数据源</h2>
-        {(sqliteActive ? ["dayflow.sqlite3"] : ["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"]).map((file) => (
-          <div key={file}>
-            <span className="file-icon">{sqliteActive ? "DB" : "Y"}</span>
+        <h2>{remoteMode ? "数据源" : "唯一数据源"}</h2>
+        {remoteMode ? (
+          <div>
+            <span className="file-icon">DB</span>
             <div>
-              <strong>{file}</strong>
-              <small>data/{file}</small>
+              <strong>云端 SQLite</strong>
+              <small>{cloudStatus?.endpoint || "由云端 API 管理"}</small>
             </div>
-            <span>有效</span>
+            <span>已连接</span>
           </div>
-        ))}
+        ) : (
+          (sqliteActive ? ["dayflow.sqlite3"] : ["tasks.yaml", "projects.yaml", "achievements.yaml", "settings.yaml", "history.yaml"]).map((file) => (
+            <div key={file}>
+              <span className="file-icon">{sqliteActive ? "DB" : "Y"}</span>
+              <div>
+                <strong>{file}</strong>
+                <small>data/{file}</small>
+              </div>
+              <span>有效</span>
+            </div>
+          ))
+        )}
       </section>
 
       <h2 className="settings-section-title">诊断与自动化</h2>
@@ -3672,12 +3791,18 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
             </div>
             <div>
               <span>数据后端</span>
-              <strong>{diagnostics.backendMode === "local" ? `本地 ${diagnostics.storageEngine.toUpperCase()}` : diagnostics.backendMode}</strong>
+              <strong>{diagnostics.backendMode === "remote" ? "云端 SQLite" : `本地 ${diagnostics.storageEngine.toUpperCase()}`}</strong>
             </div>
             <div>
               <span>配置来源</span>
-              <strong>{diagnostics.storageSource}</strong>
+              <strong>{diagnostics.storageSource === "remote" ? "云端服务器" : diagnostics.storageSource}</strong>
             </div>
+            {diagnostics.backendMode === "remote" && diagnostics.cloud?.endpoint && (
+              <div className="path-value">
+                <span>云端服务器</span>
+                <code title={diagnostics.cloud.endpoint}>{diagnostics.cloud.endpoint}</code>
+              </div>
+            )}
             <div>
               <span>壁纸方式</span>
               <strong>{diagnostics.directWallpaperPlayback ? "源文件直读" : "不可用"}</strong>
@@ -3694,7 +3819,7 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
               <span>数据目录</span>
               <code title={diagnostics.dataDir}>{diagnostics.dataDir}</code>
             </div>
-            {diagnostics.storageEngine === "sqlite" && (
+            {diagnostics.storageEngine === "sqlite" && diagnostics.backendMode === "local" && (
               <div className="path-value">
                 <span>数据库</span>
                 <code title={diagnostics.databasePath}>{diagnostics.databasePath}</code>
@@ -3717,7 +3842,7 @@ function SettingsView({ state, onOpenTheme, onCloseBehavior, onShowLaunchCover, 
       <section className="panel agent-card">
         <p className="eyebrow">AGENT READY</p>
         <h2>让其他 Agent 安全维护任务</h2>
-        <p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。</p>
+        <p>始终使用项目提供的命令接口；命令会自动连接当前 YAML 或 SQLite 数据源。云端模式下，命令行与 MCP 仍只操作本地数据，请以桌面端显示的数据为准。</p>
         <code>npm run task -- list --today --json</code>
       </section>
       {message && (

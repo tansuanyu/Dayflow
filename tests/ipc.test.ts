@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { access, cp, lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createDesktopDataService, errorCode } from "../desktop/data-ipc";
+import { createDataService, errorCode } from "../server/data-service";
 import { createTemporaryDirectory } from "./temporary-directory";
 
 async function isolatedService() {
   const temporaryRoot = await createTemporaryDirectory("dayflow-ipc-");
   const dataDir = path.join(temporaryRoot, "data");
   await cp(path.resolve("data"), dataDir, { recursive: true, filter: (source) => !source.includes("backups") });
-  return createDesktopDataService({ dataDir, watchFiles: false });
+  return createDataService({ dataDir, watchFiles: false });
 }
 
 test("IPC 数据服务可以读取状态并执行语义化任务命令", async () => {
@@ -83,7 +83,7 @@ test("成就展示图与图标使用不同的中心裁剪缩略图", async () =>
   const dataDir = path.join(temporaryRoot, "data");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
   const thumbnailKinds: string[] = [];
-  const service = await createDesktopDataService({
+  const service = await createDataService({
     dataDir,
     backupRoot: path.join(temporaryRoot, "backups"),
     watchFiles: false,
@@ -123,7 +123,7 @@ test("SQLite 批量目录导入提取元数据并可暂停续传和删除", asyn
   await writeFile(path.join(sourceDir, "one.png"), png);
   await writeFile(path.join(sourceDir, "duplicate.png"), png);
   const thumbnailKinds: string[] = [];
-  const service = await createDesktopDataService({
+  const service = await createDataService({
     dataDir,
     storageMode: "sqlite",
     backupRoot: path.join(temporaryRoot, "backups"),
@@ -173,7 +173,7 @@ test("SQLite 批量目录导入可取消剩余队列并保留已经导入的照�
   await mkdir(sourceDir, { recursive: true });
   await writeFile(path.join(sourceDir, "one.png"), Buffer.from("iVBORw0KGgo=", "base64"));
   await writeFile(path.join(sourceDir, "two.png"), Buffer.from("iVBORw0KGgoAAA=", "base64"));
-  const service = await createDesktopDataService({
+  const service = await createDataService({
     dataDir,
     storageMode: "sqlite",
     backupRoot: path.join(temporaryRoot, "backups"),
@@ -206,7 +206,7 @@ test("SQLite 目录导入按真实签名识别扩展名错误的本地图片", a
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
   await mkdir(sourceDir, { recursive: true });
   await writeFile(path.join(sourceDir, "actually-png.jpg"), Buffer.from("iVBORw0KGgo=", "base64"));
-  const service = await createDesktopDataService({
+  const service = await createDataService({
     dataDir,
     storageMode: "sqlite",
     backupRoot: path.join(temporaryRoot, "backups"),
@@ -240,7 +240,7 @@ test("完整备份复制 YAML 与上传资源，但不嵌套缓存和滚动备�
   await writeFile(path.join(dataDir, "uploads", "cover", "sample.txt"), "upload", "utf8");
   await writeFile(path.join(dataDir, "cache", "ignored.txt"), "cache", "utf8");
   await writeFile(path.join(dataDir, "backups", "ignored.yaml"), "backup", "utf8");
-  const service = await createDesktopDataService({ dataDir, backupRoot, watchFiles: false });
+  const service = await createDataService({ dataDir, backupRoot, watchFiles: false });
   try {
     const initialVersion = service.getState().version;
     const response = await service.execute({ type: "maintenance.createBackup", version: initialVersion });
@@ -262,7 +262,7 @@ test("完整备份可以读取 Junction 数据根目录但仍复制实际内容"
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), sourceDataDir, { recursive: true });
   await symlink(sourceDataDir, linkedDataDir, "junction");
-  const service = await createDesktopDataService({ dataDir: linkedDataDir, backupRoot, watchFiles: false });
+  const service = await createDataService({ dataDir: linkedDataDir, backupRoot, watchFiles: false });
   try {
     const response = await service.execute({ type: "maintenance.createBackup", version: service.getState().version });
     const directory = (response.result as { directory: string }).directory;
@@ -278,7 +278,7 @@ test("完整快照始终只保留最新 5 份", async () => {
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
-  const service = await createDesktopDataService({ dataDir, backupRoot, watchFiles: false });
+  const service = await createDataService({ dataDir, backupRoot, watchFiles: false });
   try {
     const createdNames: string[] = [];
     for (let index = 0; index < 7; index += 1) {
@@ -301,7 +301,7 @@ test("恢复完整快照会替换数据并先保存当前状态", async () => {
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
-  const service = await createDesktopDataService({ dataDir, backupRoot, watchFiles: false });
+  const service = await createDataService({ dataDir, backupRoot, watchFiles: false });
   try {
     const original = await service.execute({ type: "maintenance.createBackup", version: service.getState().version });
     const originalName = (original.result as { name: string }).name;
@@ -323,7 +323,7 @@ test("损坏的完整快照会被标记并拒绝恢复", async () => {
   const dataDir = path.join(temporaryRoot, "data");
   const backupRoot = path.join(temporaryRoot, "snapshots");
   await cp(path.resolve("resources", "default-data"), dataDir, { recursive: true });
-  const service = await createDesktopDataService({ dataDir, backupRoot, watchFiles: false });
+  const service = await createDataService({ dataDir, backupRoot, watchFiles: false });
   try {
     const created = await service.execute({ type: "maintenance.createBackup", version: service.getState().version });
     const name = (created.result as { name: string }).name;
@@ -348,7 +348,7 @@ test("SQLite 模式首次迁移先备份 YAML，并支持数据库与上传资�
   const yamlBefore = await Promise.all(["tasks.yaml", "projects.yaml", "settings.yaml", "history.yaml", "achievements.yaml"]
     .map((filename) => readFile(path.join(dataDir, filename), "utf8")));
 
-  const service = await createDesktopDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
+  const service = await createDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
   try {
     assert.equal(service.storageMode, "sqlite");
     await access(path.join(dataDir, "dayflow.sqlite3"));
@@ -383,7 +383,7 @@ test("SQLite 模式首次迁移先备份 YAML，并支持数据库与上传资�
     .map((filename) => readFile(path.join(dataDir, filename), "utf8")));
   assert.deepEqual(yamlAfter, yamlBefore);
 
-  const reopened = await createDesktopDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
+  const reopened = await createDataService({ dataDir, backupRoot, storageMode: "sqlite", watchFiles: false });
   try {
     assert.equal(reopened.getState().tasks.some((task) => task.title === "SQLite 快照内任务"), true);
   } finally {

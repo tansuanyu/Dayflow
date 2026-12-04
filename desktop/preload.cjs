@@ -24,6 +24,18 @@ contextBridge.exposeInMainWorld("dayflowDesktop", Object.freeze({
   lockStatus: () => invoke("dayflow:lock-status"),
   unlock: (password) => invoke("dayflow:unlock", password),
   setLockPassword: (input) => invoke("dayflow:set-lock-password", input),
+  cloudStatus: () => invoke("dayflow:cloud-status"),
+  cloudTest: (input) => invoke("dayflow:cloud-test", input),
+  cloudConfigure: (input) => invoke("dayflow:cloud-configure", input),
+  cloudDisconnect: () => invoke("dayflow:cloud-disconnect"),
+  cloudSwitchToLocal: () => invoke("dayflow:cloud-switch-local"),
+  cloudRetry: () => invoke("dayflow:cloud-retry"),
+  onCloudStatus: (listener) => {
+    if (typeof listener !== "function") return () => undefined;
+    const handler = (_event, status) => listener(status);
+    ipcRenderer.on("dayflow:cloud-status-changed", handler);
+    return () => ipcRenderer.removeListener("dayflow:cloud-status-changed", handler);
+  },
   onCloseRequested: (listener) => {
     if (typeof listener !== "function") return () => undefined;
     const handler = () => listener();

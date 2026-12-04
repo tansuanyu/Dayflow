@@ -1,7 +1,7 @@
 {
   "name": "dayflow-local-planner",
   "productName": "Dayflow",
-  "version": "3.2.4",
+  "version": "3.3.0",
   "description": "本地优先的日程、任务与项目管理工具",
   "author": "Dayflow",
   "main": "desktop/main.cjs",
@@ -16,6 +16,7 @@
     "build": "node scripts/build-all.mjs",
     "build:web": "vinext build",
     "build:ipc": "node scripts/build-data-ipc.mjs",
+    "build:server": "node scripts/build-server.mjs",
     "migrate:data": "node scripts/migrate-data-to-appdata.mjs",
     "package:dir": "npm run build && electron-builder --dir --win --x64",
     "package:win": "npm run build && electron-builder --win nsis --x64",

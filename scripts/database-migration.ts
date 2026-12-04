@@ -1,7 +1,7 @@
 import { access, mkdtemp, rm, statfs } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createDesktopDataService } from "../desktop/data-ipc";
+import { createDataService } from "../server/data-service";
 import { openDayflowDatabase } from "../server/database/database";
 import { importYamlDirectoryToDatabase } from "../server/database/yaml-import";
 import { validateDatabaseState } from "../server/database/state";
@@ -88,7 +88,7 @@ async function main() {
       if (!ready) throw new ValidationError("当前 SQLite 配置与 YAML 迁移来源不一致，请停止写入并检查备份");
     } else {
       if (!ready) throw new ValidationError("迁移预检未通过，未写入运行时配置");
-      const service = await createDesktopDataService({ dataDir, backupRoot, storageMode: "sqlite", databasePath: runtime.databasePath, watchFiles: false });
+      const service = await createDataService({ dataDir, backupRoot, storageMode: "sqlite", databasePath: runtime.databasePath, watchFiles: false });
       try {
         await service.execute({ type: "validate" });
       } finally {

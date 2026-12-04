@@ -1,0 +1,25 @@
+[Unit]
+Description=Dayflow Cloud API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dayflow
+Group=dayflow
+WorkingDirectory=/opt/dayflow/app
+EnvironmentFile=/etc/dayflow/dayflow.env
+ExecStart=/opt/dayflow/node/bin/node /opt/dayflow/app/dist-server/dayflow-server.cjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/data/apps/dayflow
+UMask=0027
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

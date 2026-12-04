@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { DayflowDataCommand } from "../shared/ipc";
-import { ConflictError, createStore, NotFoundError, validateDataDirectory, ValidationError } from "../server/store";
-import { openDayflowDatabase } from "../server/database/database";
-import { createSqliteStore, SqliteDataStore } from "../server/database/store";
-import { validateDatabaseState } from "../server/database/state";
-import { defaultSqliteDatabaseFilename, resolveRuntimeStorage } from "../server/runtime-storage";
-import { LocalMediaObjectStore } from "../server/media-store";
+import { ConflictError, createStore, NotFoundError, validateDataDirectory, ValidationError } from "./store";
+import { openDayflowDatabase } from "./database/database";
+import { createSqliteStore, SqliteDataStore } from "./database/store";
+import { validateDatabaseState } from "./database/state";
+import { defaultSqliteDatabaseFilename, resolveRuntimeStorage } from "./runtime-storage";
+import { LocalMediaObjectStore } from "./media-store";
 
 const imageTypes = {
   "image/png": { extension: "png", contentType: "image/png" },
@@ -252,16 +252,23 @@ export function errorCode(error: unknown): "CONFLICT" | "NOT_FOUND" | "VALIDATIO
   return "INTERNAL";
 }
 
-export async function createDesktopDataService(options: {
+export async function createDataService(options: {
   dataDir: string;
   backupRoot?: string;
   imageProcessor?: ImageProcessor;
   watchFiles?: boolean;
   storageMode?: StorageMode;
   databasePath?: string;
+  bootstrapEmptyDatabase?: boolean;
 }) {
   const dataDir = path.resolve(options.dataDir);
   const backupRoot = options.backupRoot ? path.resolve(options.backupRoot) : null;
+  if (backupRoot) {
+    const relative = path.relative(dataDir, backupRoot);
+    if (!relative || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+      throw new ValidationError("完整备份目录不能位于运行时数据目录内部");
+    }
+  }
   const runtimeStorage = await resolveRuntimeStorage({
     dataDir,
     environment: options.storageMode || options.databasePath ? {
@@ -276,6 +283,10 @@ export async function createDesktopDataService(options: {
   const mediaStore = new LocalMediaObjectStore(dataDir);
   const pendingThumbnails = new Map<string, Promise<Buffer>>();
   type RuntimeStore = Awaited<ReturnType<typeof createStore>> | SqliteDataStore;
+  if (storageMode === "sqlite" && options.bootstrapEmptyDatabase && !(await pathExists(runtimeStorage.databasePath))) {
+    const bootstrap = await createSqliteStore({ databasePath: runtimeStorage.databasePath });
+    bootstrap.dispose();
+  }
   let store: RuntimeStore = storageMode === "sqlite"
     ? await initializeSqliteStore(dataDir, backupRoot, runtimeStorage.databasePath)
     : await createStore({ dataDir, watchFiles: options.watchFiles ?? true });
@@ -689,6 +700,17 @@ export async function createDesktopDataService(options: {
     storageSource: runtimeStorage.source,
     databasePath: runtimeStorage.databasePath,
     getState: () => store.getState(),
+    readState: async () => store.getState(),
+    getVersion: () => store.getState().version,
+    schemaVersion: () => (store instanceof SqliteDataStore ? store.schemaVersion : null),
+    checkReady: () => {
+      try {
+        store.getState();
+        return true;
+      } catch {
+        return false;
+      }
+    },
     execute,
     readAsset,
     subscribe: (listener: (state: ReturnType<RuntimeStore["getState"]>) => void) => {
