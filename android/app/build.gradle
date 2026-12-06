@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "cafe.yuebai.dayflow"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 340
-        versionName "3.4.0"
+        versionCode 341
+        versionName "3.4.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

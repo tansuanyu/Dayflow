@@ -1,6 +1,6 @@
 # Dayflow Android 客户端
 
-3.4.0 提供 Capacitor 封装的 Android 客户端。它复用 Windows 桌面端的 React 界面，但**只作为云端瘦客户端**：所有数据来自 Dayflow 云端 API，不使用本地 SQLite，也没有离线写入队列。
+3.4.1 提供 Capacitor 封装的 Android 客户端。它复用 Windows 桌面端的 React 界面，但**只作为云端瘦客户端**：所有数据来自 Dayflow 云端 API，不使用本地 SQLite，也没有离线写入队列。
 
 ## 功能范围
 

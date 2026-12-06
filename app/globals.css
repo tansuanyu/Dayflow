@@ -464,3 +464,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   }
   .mobile-setup { padding-top: max(24px, calc(var(--dayflow-status-height, env(safe-area-inset-top, 0px)) + 16px)); }
 }
+
+/* Calendar picker: keep two-digit months fully visible */
+.calendar-picker select { padding-right: 24px; }
+.calendar-picker select:first-child { width: 108px; }
+.calendar-picker select:last-child { width: 88px; }
+@media (max-width: 560px) {
+  .calendar-picker select { padding-inline: 6px 18px; }
+  .calendar-picker select:first-child { width: 92px; }
+  .calendar-picker select:last-child { width: 76px; }
+}

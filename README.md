@@ -1,6 +1,6 @@
-# Dayflow 3.4.0 使用与维护手册
+# Dayflow 3.4.1 使用与维护手册
 
-Dayflow 3.4.0 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.0 新增 Android 云端客户端（Capacitor，无需离线数据）。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
+Dayflow 3.4.1 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.1 新增 Android 云端客户端（Capacitor，无需离线数据）。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
 
 安装目录同时提供 [`AGENTS.md`](AGENTS.md)、[`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md) 和 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md)，供 AI Agent 或自动化工具通过命令行或 MCP 安全查询和维护 Dayflow 数据。
 
@@ -107,7 +107,7 @@ Dayflow 不要求账户、云端数据库或联网服务。诊断文件包含版
 - 云端模式下“按本地目录批量导入”暂不可用，请使用单张导入；命令行的 `npm run task` 与 MCP 仍只操作本地数据，请以桌面端显示为准。
 - 云端快照由服务器生成并保存在服务器上，“打开备份目录”在云端模式下不可用。
 
-### 安卓客户端（3.4.0）
+### 安卓客户端（3.4.1）
 
 Android 客户端是同一套 React 界面的 Capacitor 封装，只作为云端瘦客户端使用：
 
