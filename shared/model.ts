@@ -572,6 +572,13 @@ export function taskIsOverdue(task: Task, today: string): boolean {
   return Boolean(task.scheduledDate && task.scheduledDate < today);
 }
 
+export const taskPriorityRank: Record<Task["priority"], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
+export function sortTasksByDueAndPriority(tasks: Task[]): Task[] {
+  const sortKey = (task: Task) => task.dueDate || task.scheduledDate || "9999-12-31";
+  return [...tasks].sort((left, right) => sortKey(left).localeCompare(sortKey(right)) || taskPriorityRank[left.priority] - taskPriorityRank[right.priority] || left.title.localeCompare(right.title, "zh-CN"));
+}
+
 export function todayInTimezone(timezone = "Asia/Shanghai"): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 }

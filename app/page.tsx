@@ -3,7 +3,7 @@
 
 import { CSSProperties, FormEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, todayInTimezone } from "@/shared/model";
+import { addDays, Achievement, AchievementSort, achievementLevelForExperience, achievementRarityForExperience, AppState, completedTasksForDate, compareAchievements, completionNoteFor, daysBetween, defaultMissedPolicyFor, isCompletedOutcome, missedPolicyFor, NO_PROJECT_FILTER, occurrenceOutcome, occursOn, Project, Photo, PhotoImportJob, PhotoReflection, projectProgressFor, Recurrence, RecurrenceBacklog, recurrenceBacklogItemsFor, recurrenceProgressFor, sortTasksByDueAndPriority, Task, taskAppearsOn, taskCompletionKind, taskIsOverdue, taskMatchesProjectFilter, taskPriorityRank, todayInTimezone } from "@/shared/model";
 import { calendarDayInfo, calendarRecurringProgress, officialDayFor } from "@/shared/calendar";
 import type { DayflowBackupSummary, DayflowCloudStatus, DayflowDataCommand, DayflowDesktopBridge, DayflowDiagnostics, DayflowDirectoryKind, DayflowLockStatus, WallpaperFileSource } from "@/shared/ipc";
 import { photosByCapturedAt, type PhotoSortDirection } from "@/shared/photo-sort";
@@ -270,6 +270,7 @@ export default function Home() {
     task?: Task;
     presetToday?: boolean;
   } | null>(null);
+  const [taskViewer, setTaskViewer] = useState<{ id: string; date: string } | null>(null);
   const [completion, setCompletion] = useState<{
     task: Task;
     date: string;
@@ -499,6 +500,11 @@ export default function Home() {
     }
     void performTaskAction(task, action, date);
   };
+  const openEditor = (task: Task) => {
+    setTaskViewer(null);
+    setEditor({ task });
+  };
+  const viewedTask = taskViewer ? state.tasks.find((task) => task.id === taskViewer.id) || null : null;
 
   const uploadAchievementAsset = async (dataUrl: string, kind: "icon" | "image") =>
     executeData({ type: "achievement.saveAsset", dataUrl, kind }) as Promise<{
@@ -730,7 +736,8 @@ export default function Home() {
               <TodayView
                 state={state}
                 today={today}
-                onEdit={(task) => setEditor({ task })}
+                onView={(task) => setTaskViewer({ id: task.id, date: today })}
+                onEdit={openEditor}
                 onAction={taskAction}
                 onQuickAdd={(title) =>
                   act(
@@ -752,7 +759,8 @@ export default function Home() {
                 initialProject={taskProjectFilter}
                 selected={selected}
                 setSelected={setSelected}
-                onEdit={(task) => setEditor({ task })}
+                onView={(task) => setTaskViewer({ id: task.id, date: today })}
+                onEdit={openEditor}
                 onAction={taskAction}
                 onBatch={(action) =>
                   act(
@@ -768,7 +776,7 @@ export default function Home() {
                 }
               />
             )}
-            {view === "calendar" && <CalendarView state={state} today={today} onEdit={(task) => setEditor({ task })} onAction={taskAction} />}
+            {view === "calendar" && <CalendarView state={state} today={today} onView={(task, date) => setTaskViewer({ id: task.id, date })} onEdit={openEditor} onAction={taskAction} />}
             {view === "cycles" && <CyclesView state={state} today={today} onEdit={(task) => setEditor({ task })} />}
             {view === "photos" && (
               <PhotosView
@@ -859,6 +867,7 @@ export default function Home() {
                 state={state}
                 today={today}
                 onEdit={setProjectEditor}
+                onDelete={(project) => act(() => executeData({ type: "project.delete", id: project.id }), "项目已删除")}
                 onOpenTasks={(projectId) => {
                   setTaskProjectFilter(projectId);
                   navigate("tasks");
@@ -931,6 +940,15 @@ export default function Home() {
         />
       )}
       {closeDialogVisible && <CloseBehaviorDialog onDismiss={() => setCloseDialogVisible(false)} />}
+      {viewedTask && taskViewer && (
+        <TaskDetailsDialog
+          task={viewedTask}
+          state={state}
+          date={taskViewer.date}
+          onClose={() => setTaskViewer(null)}
+          onEdit={() => openEditor(viewedTask)}
+        />
+      )}
       {editor && (
         <TaskEditor
           state={state}
@@ -1366,18 +1384,18 @@ function CoverTask({ task, meta, project, recurring }: { task: Task; meta: strin
   );
 }
 
-function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onQuickAdd: (title: string) => Promise<boolean> }) {
+function TodayView({ state, today, onView, onEdit, onAction, onQuickAdd }: { state: AppState; today: string; onView: (task: Task) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onQuickAdd: (title: string) => Promise<boolean> }) {
   const [quick, setQuick] = useState("");
   const [adding, setAdding] = useState(false);
   const active = state.tasks.filter((task) => task.status === "active");
-  const overdue = active.filter((task) => taskIsOverdue(task, today));
+  const overdue = sortTasksByDueAndPriority(active.filter((task) => taskIsOverdue(task, today)));
   const allRecurringBacklogs = recurrenceBacklogItemsFor(active, state.history, today);
-  const recurringBacklogs = allRecurringBacklogs;
+  const recurringBacklogs = [...allRecurringBacklogs].sort((left, right) => left.backlog.oldestDate.localeCompare(right.backlog.oldestDate) || taskPriorityRank[left.task.priority] - taskPriorityRank[right.task.priority]);
   const mergedBacklogCounts = new Map(allRecurringBacklogs.filter(({ backlog }) => backlog.policy === "merge").map(({ task, backlog }) => [task.id, backlog.pendingDates.length]));
   const completedTasks = completedTasksForDate(state.tasks, state.history, today, state.settings.timezone);
-  const todayTasks = active.filter((task) => taskAppearsOn(task, today, today) && !overdue.includes(task) && !completedTasks.includes(task));
-  const upcoming = active.filter((task) => !task.recurrence && [task.scheduledDate, task.dueDate].some((date) => date && date > today && date <= addDays(today, 7)) && !todayTasks.includes(task));
-  const anytime = active.filter((task) => !task.recurrence && !task.scheduledDate && !task.dueDate);
+  const todayTasks = sortTasksByDueAndPriority(active.filter((task) => taskAppearsOn(task, today, today) && !overdue.includes(task) && !completedTasks.includes(task)));
+  const upcoming = sortTasksByDueAndPriority(active.filter((task) => !task.recurrence && [task.scheduledDate, task.dueDate].some((date) => date && date > today && date <= addDays(today, 7)) && !todayTasks.includes(task)));
+  const anytime = sortTasksByDueAndPriority(active.filter((task) => !task.recurrence && !task.scheduledDate && !task.dueDate));
   const completedToday = completedTasks.length;
   const focusCount = overdue.length + recurringBacklogs.length + todayTasks.filter((task) => !isCompletedOutcome(occurrenceOutcome(state.history, task.id, today))).length;
   const overdueAttentionCount = overdue.length + recurringBacklogs.length;
@@ -1429,21 +1447,21 @@ function TodayView({ state, today, onEdit, onAction, onQuickAdd }: { state: AppS
       </form>
       <div className="dashboard-grid">
         <div className="task-column">
-          {overdue.length > 0 && <TaskSection title="遗留任务" note="原计划未完成" tone="danger" tasks={overdue} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
-          {recurringBacklogs.length > 0 && <RecurrenceBacklogSection items={recurringBacklogs} state={state} today={today} onEdit={onEdit} onAction={onAction} />}
-          <TaskSection title="今天" note={`${todayTasks.length} 项安排`} tone="today" tasks={todayTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} backlogCounts={mergedBacklogCounts} empty="今天还没有安排，给自己留一点空间。" />
-          <TaskSection title="今日已完成" note={`${completedTasks.length} 项完成`} tone="today" tasks={completedTasks} state={state} today={today} onEdit={onEdit} onAction={onAction} empty="今天还没有完成任务，完成后会出现在这里。" />
+          {overdue.length > 0 && <TaskSection title="遗留任务" note="原计划未完成" tone="danger" tasks={overdue} state={state} today={today} onView={onView} onEdit={onEdit} onAction={onAction} />}
+          {recurringBacklogs.length > 0 && <RecurrenceBacklogSection items={recurringBacklogs} state={state} today={today} onView={onView} onAction={onAction} />}
+          <TaskSection title="今天" note={`${todayTasks.length} 项安排`} tone="today" tasks={todayTasks} state={state} today={today} onView={onView} onEdit={onEdit} onAction={onAction} backlogCounts={mergedBacklogCounts} empty="今天还没有安排，给自己留一点空间。" />
+          <TaskSection title="今日已完成" note={`${completedTasks.length} 项完成`} tone="today" tasks={completedTasks} state={state} today={today} onView={onView} onEdit={onEdit} onAction={onAction} empty="今天还没有完成任务，完成后会出现在这里。" />
         </div>
         <div className="side-column">
-          <CompactSection title="未来 7 天" tasks={upcoming} state={state} today={today} onEdit={onEdit} onAction={onAction} />
-          <AnytimeSection tasks={anytime} state={state} today={today} onEdit={onEdit} onAction={onAction} />
+          <CompactSection title="未来 7 天" tasks={upcoming} state={state} today={today} onView={onView} onAction={onAction} />
+          <AnytimeSection tasks={anytime} state={state} today={today} onView={onView} onAction={onAction} />
         </div>
       </div>
     </div>
   );
 }
 
-function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction, backlogCounts, empty }: { title: string; note: string; tone: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCounts?: Map<string, number>; empty?: string }) {
+function TaskSection({ title, note, tone, tasks, state, today, onView, onEdit, onAction, backlogCounts, empty }: { title: string; note: string; tone: string; tasks: Task[]; state: AppState; today: string; onView: (task: Task) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCounts?: Map<string, number>; empty?: string }) {
   return (
     <section className={cn("panel task-section", tone)}>
       <div className="section-head">
@@ -1455,7 +1473,7 @@ function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction,
       {tasks.length ? (
         <div className="task-list">
           {tasks.map((task) => (
-            <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} backlogCount={backlogCounts?.get(task.id)} />
+            <TaskRow key={task.id} task={task} state={state} date={today} onView={onView} onEdit={onEdit} onAction={onAction} backlogCount={backlogCounts?.get(task.id)} />
           ))}
         </div>
       ) : (
@@ -1468,7 +1486,7 @@ function TaskSection({ title, note, tone, tasks, state, today, onEdit, onAction,
   );
 }
 
-function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { items: { task: Task; backlog: RecurrenceBacklog }[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
+function RecurrenceBacklogSection({ items, state, today, onView, onAction }: { items: { task: Task; backlog: RecurrenceBacklog }[]; state: AppState; today: string; onView: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
     <section className="panel task-section recurrence-backlog">
@@ -1487,7 +1505,7 @@ function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { i
             <article className="backlog-task" key={task.id}>
               <div className="backlog-summary">
                 <span className="backlog-icon">↻</span>
-                <button className="backlog-main" onClick={() => onEdit(task)}>
+                <button className="backlog-main" onClick={() => onView(task)}>
                   <span className="task-title-line">
                     <strong>{task.title}</strong>
                     <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
@@ -1538,7 +1556,7 @@ function RecurrenceBacklogSection({ items, state, today, onEdit, onAction }: { i
   );
 }
 
-function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable, selected, onSelect }: { task: Task; state: AppState; date: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCount?: number; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
+function TaskRow({ task, state, date, onView, onEdit, onAction, backlogCount, selectable, selected, onSelect }: { task: Task; state: AppState; date: string; onView: (task: Task) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; backlogCount?: number; selectable?: boolean; selected?: boolean; onSelect?: () => void }) {
   const project = state.projects.find((item) => item.id === task.projectId);
   const outcome = task.recurrence ? occurrenceOutcome(state.history, task.id, date) : taskCompletionKind(task);
   const completed = isCompletedOutcome(outcome);
@@ -1552,7 +1570,7 @@ function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable
       <button className={cn("check", completed && "checked", overcompleted && "overcompleted", skipped && "skipped")} disabled={!actionable} onClick={() => onAction(task, outcome ? "reopen" : "complete", date)} aria-label={!actionable ? "当前日期不可处理此任务" : skipped ? "恢复已跳过任务" : overcompleted ? "恢复超量完成任务" : completed ? "恢复已完成任务" : "完成任务"}>
         {overcompleted ? "★" : completed ? "✓" : skipped ? "×" : ""}
       </button>
-      <div className="task-main" onClick={() => onEdit(task)}>
+      <div className="task-main" onClick={() => onView(task)}>
         <div className="task-title-line">
           <strong>{task.title}</strong>
           <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
@@ -1591,7 +1609,7 @@ function TaskRow({ task, state, date, onEdit, onAction, backlogCount, selectable
   );
 }
 
-function CompactSection({ title, tasks, state, today, onEdit, onAction }: { title: string; tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
+function CompactSection({ title, tasks, state, today, onView, onAction }: { title: string; tasks: Task[]; state: AppState; today: string; onView: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   return (
     <section className="panel compact">
       <div className="section-head">
@@ -1606,7 +1624,7 @@ function CompactSection({ title, tasks, state, today, onEdit, onAction }: { titl
             return (
               <article className="anytime-task" key={task.id}>
                 <button className="check" onClick={() => onAction(task, "complete", today)} aria-label={`完成任务：${task.title}`} />
-                <button className="anytime-main" onClick={() => onEdit(task)}>
+                <button className="anytime-main" onClick={() => onView(task)}>
                   <span className={cn("priority-dot", task.priority)} />
                   <span className="anytime-copy">
                     <strong>{task.title}</strong>
@@ -1625,7 +1643,7 @@ function CompactSection({ title, tasks, state, today, onEdit, onAction }: { titl
   );
 }
 
-function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task[]; state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
+function AnytimeSection({ tasks, state, today, onView, onAction }: { tasks: Task[]; state: AppState; today: string; onView: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const visibleTasks = expanded ? tasks : tasks.slice(0, 5);
   return (
@@ -1641,7 +1659,7 @@ function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task
             return (
               <article className="anytime-task" key={task.id}>
                 <button className="check" onClick={() => onAction(task, "complete", today)} aria-label={`完成任务：${task.title}`} />
-                <button className="anytime-main" onClick={() => onEdit(task)}>
+                <button className="anytime-main" onClick={() => onView(task)}>
                   <span className={cn("priority-dot", task.priority)} />
                   <span className="anytime-copy">
                     <strong>{task.title}</strong>
@@ -1672,7 +1690,7 @@ function AnytimeSection({ tasks, state, today, onEdit, onAction }: { tasks: Task
   );
 }
 
-function TasksView({ state, today, initialProject, selected, setSelected, onEdit, onAction, onBatch }: { state: AppState; today: string; initialProject: string; selected: Set<string>; setSelected: (next: Set<string>) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onBatch: (action: "complete" | "overcomplete" | "archive") => void }) {
+function TasksView({ state, today, initialProject, selected, setSelected, onView, onEdit, onAction, onBatch }: { state: AppState; today: string; initialProject: string; selected: Set<string>; setSelected: (next: Set<string>) => void; onView: (task: Task) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void; onBatch: (action: "complete" | "overcomplete" | "archive") => void }) {
   const [query, setQuery] = useState("");
   const [project, setProject] = useState(initialProject);
   const [priority, setPriority] = useState("");
@@ -1757,7 +1775,7 @@ function TasksView({ state, today, initialProject, selected, setSelected, onEdit
         </div>
         <div className="task-list">
           {tasks.map((task) => (
-            <TaskRow key={task.id} task={task} state={state} date={today} onEdit={onEdit} onAction={onAction} selectable selected={selected.has(task.id)} onSelect={() => toggle(task.id)} />
+            <TaskRow key={task.id} task={task} state={state} date={today} onView={onView} onEdit={onEdit} onAction={onAction} selectable selected={selected.has(task.id)} onSelect={() => toggle(task.id)} />
           ))}
           {tasks.length === 0 && (
             <div className="empty">
@@ -1791,7 +1809,7 @@ function calendarTagsFor(tasks: Task[]): { label: string; priority: Task["priori
   return tags;
 }
 
-function CalendarView({ state, today, onEdit, onAction }: { state: AppState; today: string; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
+function CalendarView({ state, today, onView, onEdit, onAction }: { state: AppState; today: string; onView: (task: Task, date: string) => void; onEdit: (task: Task) => void; onAction: (task: Task, action: TaskAction, date?: string) => void }) {
   const [month, setMonth] = useState(today.slice(0, 7) + "-01");
   const [selectedDate, setSelectedDate] = useState(today);
   const first = new Date(`${month}T00:00:00Z`);
@@ -1817,8 +1835,8 @@ function CalendarView({ state, today, onEdit, onAction }: { state: AppState; tod
   };
   const tasksFor = (date: string) => state.tasks.filter((task) => taskAppearsOn(task, date, today));
   const selectedTasks = tasksFor(selectedDate);
-  const selectedScheduledTasks = selectedTasks.filter((task) => !task.recurrence);
-  const selectedRecurringTasks = selectedTasks.filter((task) => task.recurrence);
+  const selectedScheduledTasks = sortTasksByDueAndPriority(selectedTasks.filter((task) => !task.recurrence));
+  const selectedRecurringTasks = sortTasksByDueAndPriority(selectedTasks.filter((task) => task.recurrence));
   return (
     <div className="calendar-layout">
       <section className="panel calendar">
@@ -1919,7 +1937,7 @@ function CalendarView({ state, today, onEdit, onAction }: { state: AppState; tod
           </header>
           <div className="task-list">
             {selectedScheduledTasks.map((task) => (
-              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
+              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onView={(item) => onView(item, selectedDate)} onEdit={onEdit} onAction={onAction} />
             ))}
             {!selectedScheduledTasks.length && <p className="day-agenda-empty">这一天没有单次安排</p>}
           </div>
@@ -1931,7 +1949,7 @@ function CalendarView({ state, today, onEdit, onAction }: { state: AppState; tod
           </header>
           <div className="task-list">
             {selectedRecurringTasks.map((task) => (
-              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onEdit={onEdit} onAction={onAction} />
+              <TaskRow key={task.id} task={task} state={state} date={selectedDate} onView={(item) => onView(item, selectedDate)} onEdit={onEdit} onAction={onAction} />
             ))}
             {!selectedRecurringTasks.length && <p className="day-agenda-empty">这一天没有周期任务</p>}
           </div>
@@ -3345,7 +3363,8 @@ function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { p
   );
 }
 
-function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onOpenTasks: (id: string) => void }) {
+function ProjectsView({ state, today, onEdit, onDelete, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onDelete: (project: Project) => Promise<boolean>; onOpenTasks: (id: string) => void }) {
+  const [deleteCandidate, setDeleteCandidate] = useState<string | null>(null);
   return (
     <div className="project-grid">
       {state.projects.map((project) => {
@@ -3359,11 +3378,34 @@ function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; 
                 <span className={cn("project-status", project.status)}>{project.status === "active" ? "进行中" : "已归档"}</span>
                 <h2>{project.name}</h2>
               </div>
-              <button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>
-                •••
-              </button>
+              <div className="project-card-actions">
+                <button className="project-delete" aria-label={`删除${project.name}`} onClick={() => setDeleteCandidate(project.id)}>
+                  删除
+                </button>
+                <button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>
+                  •••
+                </button>
+              </div>
             </div>
             <p>{project.description || "暂无项目说明"}</p>
+            {deleteCandidate === project.id && (
+              <div className="project-delete-confirm">
+                <span>删除项目不会删除任务；若项目下仍有任务，请先移动或归档任务。</span>
+                <div>
+                  <button className="secondary" onClick={() => setDeleteCandidate(null)}>取消</button>
+                  <button
+                    className="danger-button"
+                    onClick={() => {
+                      void onDelete(project).then((deleted) => {
+                        if (deleted) setDeleteCandidate(null);
+                      });
+                    }}
+                  >
+                    确认删除
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="project-delivery-head">
               <div>
                 <span>项目进度</span>
@@ -4173,6 +4215,65 @@ function CompletionDialog({ task, date, onClose, onConfirm }: { task: Task; date
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function TaskDetailsDialog({ task, state, date, onClose, onEdit }: { task: Task; state: AppState; date: string; onClose: () => void; onEdit: () => void }) {
+  const project = state.projects.find((item) => item.id === task.projectId);
+  const outcome = task.recurrence ? occurrenceOutcome(state.history, task.id, date) : taskCompletionKind(task);
+  const completionKind = task.recurrence ? (isCompletedOutcome(outcome) ? outcome : null) : taskCompletionKind(task);
+  const statusLabel = task.status === "archived"
+    ? "已归档"
+    : completionKind === "overcompleted"
+      ? task.recurrence ? "本期超量完成" : "超量完成"
+      : completionKind
+        ? task.recurrence ? "本期已完成" : "已完成"
+        : "进行中";
+  const completionNote = completionNoteFor(task, state.history, task.recurrence ? date : "");
+  const progress = task.recurrence ? recurrenceProgressFor(task, state.history, date) : null;
+  return (
+    <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="drawer task-detail-drawer" role="dialog" aria-modal="true" aria-label={`任务详情：${task.title}`}>
+        <div className="drawer-head">
+          <div>
+            <p className="eyebrow">TASK DETAIL</p>
+            <h2>{task.title}</h2>
+          </div>
+          <button className="close" onClick={onClose} aria-label="关闭任务详情">
+            ×
+          </button>
+        </div>
+        <div className="form-body task-detail-body">
+          <div className="task-detail-badges">
+            <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
+            <span className="task-detail-status">{statusLabel}</span>
+            {task.recurrence && <span className="cycle">↻ 周期</span>}
+          </div>
+          <dl className="task-detail-list">
+            <div><dt>项目</dt><dd>{project?.name || "无项目"}</dd></div>
+            <div><dt>计划日期</dt><dd>{task.scheduledDate ? dateLabel(task.scheduledDate) : "未设置"}</dd></div>
+            <div><dt>截止日期</dt><dd>{task.dueDate ? dateLabel(task.dueDate) : "未设置"}</dd></div>
+            {task.recurrence && <div><dt>周期规则</dt><dd>{recurrenceLabel(task.recurrence)}</dd></div>}
+            {progress && <div><dt>周期进度</dt><dd>{progress.completed} / {progress.expected} 次完成 · {progress.rate}%</dd></div>}
+            <div><dt>标签</dt><dd>{task.tags.length ? task.tags.map((tag) => `#${tag}`).join(" ") : "无"}</dd></div>
+          </dl>
+          <section className="task-detail-section">
+            <h3>说明</h3>
+            <p>{task.description || "暂无说明"}</p>
+          </section>
+          {completionNote && (
+            <section className="task-detail-section">
+              <h3>完成说明</h3>
+              <p>{completionNote}</p>
+            </section>
+          )}
+        </div>
+        <div className="drawer-foot">
+          <button className="secondary" onClick={onClose}>关闭</button>
+          <button className="primary" onClick={onEdit}>编辑任务</button>
+        </div>
+      </section>
     </div>
   );
 }
