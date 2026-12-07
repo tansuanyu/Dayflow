@@ -476,11 +476,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 /* Task detail viewer, project delete and mobile action sizing */
-.project-card-actions { display: flex; align-items: center; gap: 6px; }
-.project-delete { padding: 4px 7px; border: 0; border-radius: 6px; background: transparent; color: #b04a45; font-size: 12px; font-weight: 700; cursor: pointer; }
-.project-delete:hover { background: var(--danger-soft); }
-.project-delete-confirm { display: flex; flex-direction: column; gap: 8px; margin: 0 0 16px; padding: 12px; border: 1px solid #f1c9c3; border-radius: 10px; background: var(--danger-soft); color: #8a3934; font-size: 12px; line-height: 1.55; }
-.project-delete-confirm > div { display: flex; justify-content: flex-end; gap: 8px; }
 .task-detail-drawer { max-width: 560px; }
 .task-detail-body { display: flex; flex-direction: column; gap: 18px; }
 .task-detail-badges { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -499,3 +494,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .topbar .primary { display: flex; align-items: center; justify-content: center; line-height: 0; }
   .topbar .primary::after { display: block; line-height: 1; transform: translateY(-1px); }
 }
+
+.project-dialog-foot { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.project-dialog-actions { display: flex; gap: 8px; margin-left: auto; }
+.project-dialog-danger { display: flex; align-items: center; min-height: 28px; }

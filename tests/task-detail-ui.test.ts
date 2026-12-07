@@ -11,12 +11,13 @@ test("任务标题打开只读详情，三个点打开编辑", async () => {
   assert.match(page, /sortTasksByDueAndPriority/);
 });
 
-test("项目卡片提供删除按钮与确认", async () => {
+test("项目编辑窗口提供删除按钮与确认", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /className="project-delete"/);
-  assert.match(page, /className="project-delete-confirm"/);
+  assert.match(page, /function ProjectEditor/);
+  assert.match(page, /删除项目/);
   assert.match(page, /type: "project.delete"/);
-  assert.match(page, /onDelete=\{\(project\) => act/);
+  assert.match(page, /className="dialog-foot project-dialog-foot"/);
+  assert.doesNotMatch(page, /className="project-delete"/);
 });
 
 test("手机端三个点缩小且顶部加号居中", async () => {

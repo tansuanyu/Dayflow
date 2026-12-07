@@ -867,7 +867,6 @@ export default function Home() {
                 state={state}
                 today={today}
                 onEdit={setProjectEditor}
-                onDelete={(project) => act(() => executeData({ type: "project.delete", id: project.id }), "项目已删除")}
                 onOpenTasks={(projectId) => {
                   setTaskProjectFilter(projectId);
                   navigate("tasks");
@@ -990,6 +989,7 @@ export default function Home() {
         <ProjectEditor
           project={projectEditor === "new" ? undefined : projectEditor}
           onClose={() => setProjectEditor(null)}
+          onDelete={projectEditor !== "new" ? () => act(() => executeData({ type: "project.delete", id: projectEditor.id }), "项目已删除") : undefined}
           onSave={(value) =>
             act(
               () =>
@@ -3363,8 +3363,7 @@ function AchievementPhotoPicker({ photos, selectedPath, onClose, onSelect }: { p
   );
 }
 
-function ProjectsView({ state, today, onEdit, onDelete, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onDelete: (project: Project) => Promise<boolean>; onOpenTasks: (id: string) => void }) {
-  const [deleteCandidate, setDeleteCandidate] = useState<string | null>(null);
+function ProjectsView({ state, today, onEdit, onOpenTasks }: { state: AppState; today: string; onEdit: (project: Project | "new") => void; onOpenTasks: (id: string) => void }) {
   return (
     <div className="project-grid">
       {state.projects.map((project) => {
@@ -3378,34 +3377,11 @@ function ProjectsView({ state, today, onEdit, onDelete, onOpenTasks }: { state: 
                 <span className={cn("project-status", project.status)}>{project.status === "active" ? "进行中" : "已归档"}</span>
                 <h2>{project.name}</h2>
               </div>
-              <div className="project-card-actions">
-                <button className="project-delete" aria-label={`删除${project.name}`} onClick={() => setDeleteCandidate(project.id)}>
-                  删除
-                </button>
-                <button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>
-                  •••
-                </button>
-              </div>
+              <button className="more" aria-label={`编辑${project.name}`} onClick={() => onEdit(project)}>
+                •••
+              </button>
             </div>
             <p>{project.description || "暂无项目说明"}</p>
-            {deleteCandidate === project.id && (
-              <div className="project-delete-confirm">
-                <span>删除项目不会删除任务；若项目下仍有任务，请先移动或归档任务。</span>
-                <div>
-                  <button className="secondary" onClick={() => setDeleteCandidate(null)}>取消</button>
-                  <button
-                    className="danger-button"
-                    onClick={() => {
-                      void onDelete(project).then((deleted) => {
-                        if (deleted) setDeleteCandidate(null);
-                      });
-                    }}
-                  >
-                    确认删除
-                  </button>
-                </div>
-              </div>
-            )}
             <div className="project-delivery-head">
               <div>
                 <span>项目进度</span>
@@ -4530,10 +4506,11 @@ function TaskEditor({ state, today, task, presetToday, onClose, onSave, onDelete
   );
 }
 
-function ProjectEditor({ project, onClose, onSave }: { project?: Project; onClose: () => void; onSave: (value: Partial<Project> & Pick<Project, "name">) => void }) {
+function ProjectEditor({ project, onClose, onSave, onDelete }: { project?: Project; onClose: () => void; onSave: (value: Partial<Project> & Pick<Project, "name">) => void; onDelete?: () => Promise<boolean> }) {
   const [name, setName] = useState(project?.name || "");
   const [description, setDescription] = useState(project?.description || "");
   const [color, setColor] = useState(project?.color || "#167d72");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <form
@@ -4564,11 +4541,30 @@ function ProjectEditor({ project, onClose, onSave }: { project?: Project; onClos
           <span>项目标识颜色</span>
           <input type="color" value={color} onChange={(event) => setColor(event.target.value)} />
         </label>
-        <div className="dialog-foot">
-          <button type="button" className="secondary" onClick={onClose}>
-            取消
-          </button>
-          <button className="primary">保存项目</button>
+        <div className="dialog-foot project-dialog-foot">
+          <div className="project-dialog-danger">
+            {project && onDelete && (confirmDelete ? (
+              <span className="delete-confirm">
+                确定删除？{" "}
+                <button type="button" onClick={() => void onDelete().then((deleted) => { if (deleted) onClose(); })}>
+                  确认
+                </button>
+                <button type="button" onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="danger-link" onClick={() => setConfirmDelete(true)}>
+                删除项目
+              </button>
+            ))}
+          </div>
+          <div className="project-dialog-actions">
+            <button type="button" className="secondary" onClick={onClose}>
+              取消
+            </button>
+            <button className="primary">保存项目</button>
+          </div>
         </div>
       </form>
     </div>
