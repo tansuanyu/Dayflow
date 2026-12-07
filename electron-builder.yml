@@ -13,6 +13,7 @@ directories:
 files:
   - desktop/main.cjs
   - desktop/preload.cjs
+  - desktop/control-server.cjs
   - desktop/wallpaper-engine.cjs
   - desktop/runtime-data.cjs
   - desktop/runtime-support.cjs

@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Electron main process uses CommonJS for broad Windows runtime compatibility */
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, session, shell, Tray } = require("electron");
 const { createHash } = require("node:crypto");
-const { createServer } = require("node:net");
 const { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const { pathToFileURL } = require("node:url");
 const { currentWallpaperMedia } = require("./wallpaper-engine.cjs");
+const { createControlServer } = require("./control-server.cjs");
 const { imageProcessor } = require("../server/image-processor.cjs");
 const { createDataService, createDataBackendManager, createCloudBackend, createCloudConfigStore, errorCode } = require("./generated/data-ipc.cjs");
 const { initializeDataDirectory } = require("./runtime-data.cjs");
@@ -476,19 +476,15 @@ function configureDataIpc() {
 }
 
 function startControlServer() {
-  controlServer = createServer((socket) => {
-    socket.setEncoding("utf8");
-    socket.setTimeout(1_500, () => socket.destroy());
-    socket.once("data", (message) => {
-      if (message.length > 32 || message.trim() !== "close") {
-        socket.end("invalid");
-        return;
-      }
-      socket.end("closing", () => app.quit());
-    });
+  controlServer = createControlServer({
+    pipePath: controlPipe,
+    tokenPath: path.join(runtimeDir, "control-token"),
+    getDataService: () => dataService,
+    onClose: () => app.quit(),
+    errorCode,
+    log: (line) => logWindow(line),
   });
-  controlServer.on("error", (error) => logWindow(`Control pipe error: ${error.message}`));
-  controlServer.listen(controlPipe);
+  controlServer.start();
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

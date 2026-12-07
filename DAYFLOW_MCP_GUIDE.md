@@ -4,7 +4,7 @@ Dayflow MCP 让 Codex 等 Agent 通过业务工具读取和修改 Dayflow。它�
 
 ## 1. 当前能力和安全边界
 
-- 支持活动数据源自动发现：当前正式数据源为 `%APPDATA%\Dayflow\data` 下由 `storage.json` 指向的 SQLite。
+- 支持活动数据源自动发现：桌面端运行时优先通过其本地控制管道访问当前数据源（云端或本地）；桌面端未运行且未配置云端时使用 `%APPDATA%\Dayflow\data` 下由 `storage.json` 指向的 SQLite。
 - 支持任务、周期实例、项目、成就和图片档案元数据/感想的语义化查询与修改。
 - 每个读取结果都会返回当前 `version`；每个写工具必须提交最近一次读取得到的 `expected_version`。
 - 不开放任意 SQL、硬删除、备份恢复、设置修改、上传图片路径或文件系统写入。
@@ -117,7 +117,7 @@ dayflow_get_task({ id: "task_xxx" })
 
 ## 6. 与远程服务的衔接
 
-当前 MCP 是本地 stdio 进程，内部调用本机 Dayflow 仓储。Dayflow 3.3.0 的云端同步只覆盖桌面端业务数据（HTTPS API v1 + SSE），**尚未开放远程 MCP**；云端模式下桌面端读写服务器 SQLite，而本条 MCP 仍读取本机数据，两者可能不一致。
+当前 MCP 是本地 stdio 进程，优先通过桌面端控制管道复用桌面端的数据源；桌面端未运行且未配置云端时回退本机仓储。Dayflow 3.3.0 的云端同步覆盖桌面端业务数据（HTTPS API v1 + SSE），**尚未开放远程 MCP**；云端模式下桌面端读写服务器 SQLite，Agent 通过桌面端管道间接读写同一份云端数据。
 
 后续如开放远程 MCP，应把同一套工具契约部署为 Streamable HTTP MCP，Windows 端只需要替换连接配置：
 

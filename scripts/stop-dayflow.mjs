@@ -11,6 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const userDataRoot = process.env.APPDATA ? path.join(process.env.APPDATA, "Dayflow") : null;
 if (!userDataRoot) throw new Error("Windows APPDATA 目录不可用");
 const controlPipe = `\\\\.\\pipe\\dayflow-desktop-${createHash("sha256").update(userDataRoot.toLowerCase()).digest("hex").slice(0, 12)}`;
+const controlTokenPath = path.join(userDataRoot, "runtime", "control-token");
 const pidPath = path.join(userDataRoot, "runtime", "dayflow-window.pid");
 const electronExecutable = path.join(root, "node_modules", "electron", "dist", "electron.exe");
 
@@ -19,6 +20,8 @@ function closeThroughPipe() {
     const socket = createConnection(controlPipe);
     let settled = false;
     let response = "";
+    let token = null;
+    try { token = readFileSync(controlTokenPath, "utf8").trim() || null; } catch { token = null; }
     const finish = (closed) => {
       if (settled) return;
       settled = true;
@@ -26,14 +29,24 @@ function closeThroughPipe() {
       socket.destroy();
       resolve(closed);
     };
-    const timer = setTimeout(() => finish(false), 1_200);
-    socket.once("connect", () => { socket.write("close"); socket.end(); });
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk) => {
-      response += chunk;
-      if (response.trim() === "closing") finish(true);
+    const parseClosed = (text) => {
+      if (text.trim() === "closing") return true;
+      try {
+        const parsed = JSON.parse(text);
+        return Boolean(parsed && parsed.ok && parsed.closing);
+      } catch {
+        return false;
+      }
+    };
+    const timer = setTimeout(() => finish(false), 2_000);
+    socket.once("connect", () => {
+      if (token) socket.write(`${JSON.stringify({ op: "close", token })}\n`);
+      else socket.write("close");
+      socket.end();
     });
-    socket.once("close", () => finish(response.trim() === "closing"));
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk) => { response += chunk; });
+    socket.once("close", () => finish(parseClosed(response)));
     socket.once("error", () => finish(false));
   });
 }

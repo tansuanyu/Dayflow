@@ -1,7 +1,9 @@
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { ConflictError, NotFoundError, ValidationError } from "../store";
-import { openRuntimeDataStore, type RuntimeDataStoreHandle } from "../runtime-store";
+import { openAgentRuntime } from "../agent-runtime";
+import { DesktopControlError } from "../desktop-control";
+import type { RuntimeDataStoreHandle } from "../runtime-store";
 import { DayflowMcpService } from "./service";
 
 const versionSchema = z.string().regex(/^db:\d+$|^[a-f0-9]{16}$/, "必须使用最近一次读取返回的 version");
@@ -30,12 +32,23 @@ function toolSuccess(value: Record<string, unknown>): CallToolResult {
   };
 }
 
+const controlErrorCodes: Record<string, string> = {
+  CONFLICT: "version_conflict",
+  NOT_FOUND: "not_found",
+  VALIDATION: "validation_error",
+  AUTHENTICATION: "authentication_error",
+  UNAVAILABLE: "desktop_unavailable",
+  TIMEOUT: "desktop_unavailable",
+};
+
 function toolFailure(error: unknown): CallToolResult {
   const message = error instanceof Error ? error.message : String(error);
-  const code = error instanceof ConflictError ? "version_conflict"
-    : error instanceof NotFoundError ? "not_found"
-      : error instanceof ValidationError || error instanceof z.ZodError ? "validation_error"
-        : "internal_error";
+  const code = error instanceof DesktopControlError
+    ? controlErrorCodes[error.code] ?? "internal_error"
+    : error instanceof ConflictError ? "version_conflict"
+      : error instanceof NotFoundError ? "not_found"
+        : error instanceof ValidationError || error instanceof z.ZodError ? "validation_error"
+          : "internal_error";
   const value = { ok: false, code, error: message };
   return {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -51,7 +64,7 @@ function runTool<T extends Record<string, unknown>>(operation: () => T | Promise
 export function createDayflowMcpServer(options: {
   openStore?: () => Promise<RuntimeDataStoreHandle>;
 } = {}) {
-  const openStore = options.openStore ?? (() => openRuntimeDataStore());
+  const openStore = options.openStore ?? (() => openAgentRuntime());
   let handlePromise: Promise<RuntimeDataStoreHandle> | undefined;
   const service = async () => new DayflowMcpService(await (handlePromise ??= openStore()));
   const server = new McpServer(

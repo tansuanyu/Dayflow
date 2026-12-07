@@ -44,7 +44,7 @@ test("MCP 语义服务通过版本门禁创建、查询和超量完成任务", a
       title: "MCP 联调任务",
       tags: ["MCP"],
     });
-    const found = fixture.service.listTasks({ query: "联调" });
+    const found = await fixture.service.listTasks({ query: "联调" });
     assert.equal(found.tasks.some((task) => task.id === created.task.id), true);
 
     const completed = await fixture.service.changeTaskState({
@@ -55,9 +55,9 @@ test("MCP 语义服务通过版本门禁创建、查询和超量完成任务", a
     });
     assert.equal(completed.task.status, "completed");
     assert.equal(completed.task.completionKind, "overcompleted");
-    assert.equal(fixture.service.getTask(created.task.id).history.at(-1)?.details?.completionKind, "overcompleted");
-    assert.deepEqual(fixture.service.listTasks({ status: "overcompleted" }).tasks.map((task) => task.id), [created.task.id]);
-    assert.equal(fixture.service.listTasks({ status: "completed" }).tasks.length, 0);
+    assert.equal((await fixture.service.getTask(created.task.id)).history.at(-1)?.details?.completionKind, "overcompleted");
+    assert.deepEqual((await fixture.service.listTasks({ status: "overcompleted" })).tasks.map((task) => task.id), [created.task.id]);
+    assert.equal((await fixture.service.listTasks({ status: "completed" })).tasks.length, 0);
     await assert.rejects(
       () => fixture.service.updateTask({ id: created.task.id, title: "旧版本覆盖", expectedVersion: status.version }),
       ConflictError,
@@ -99,7 +99,7 @@ test("MCP 周期任务状态变更必须明确实例日期", async () => {
       expectedVersion: created.version,
     });
     assert.match(completed.version, /^db:\d+$/);
-    assert.equal(fixture.service.getTask(created.task.id).history.at(-1)?.details?.completionKind, "overcompleted");
+    assert.equal((await fixture.service.getTask(created.task.id)).history.at(-1)?.details?.completionKind, "overcompleted");
   } finally {
     fixture.store.dispose();
     await rm(fixture.root, { recursive: true, force: true });

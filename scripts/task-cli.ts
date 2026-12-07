@@ -1,4 +1,4 @@
-import { openRuntimeDataStore } from "../server/runtime-store";
+import { openAgentRuntime } from "../server/agent-runtime";
 import { recurrenceBacklogFor, taskNeedsAttentionOn, todayInTimezone } from "../shared/model";
 
 async function main() {
@@ -20,7 +20,7 @@ const required = (key: string) => {
   return String(value);
 };
 
-const { store } = await openRuntimeDataStore();
+const { store } = await openAgentRuntime();
 const state = store.getState();
 
 try {

@@ -1,6 +1,6 @@
-# Dayflow 3.4.1 使用与维护手册
+# Dayflow 3.4.2 使用与维护手册
 
-Dayflow 3.4.1 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.1 新增 Android 云端客户端（Capacitor，无需离线数据）。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
+Dayflow 3.4.2 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.1 新增 Android 云端客户端（Capacitor，无需离线数据）；3.4.2 起命令行与 MCP 可通过桌面端控制管道复用桌面端当前数据源（云端模式下即云端）。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
 
 安装目录同时提供 [`AGENTS.md`](AGENTS.md)、[`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md) 和 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md)，供 AI Agent 或自动化工具通过命令行或 MCP 安全查询和维护 Dayflow 数据。
 

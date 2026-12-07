@@ -551,6 +551,6 @@ npm run db:migrate:check
 
 正式迁移必须由用户明确授权，并在 Dayflow 和其他写入进程关闭后按 `docs/database-migration-runbook.md` 操作。成功后 `npm run validate:data` 和 `npm run task -- ...` 会自动读取 `storage.json`，Agent 不得直接编辑 marker、直接执行 SQL 或继续修改旧 YAML。
 
-3.3.0 起提供可选的云端同步。桌面端在“设置 → 云端同步”配置服务器地址和访问令牌后，业务命令通过 HTTPS 发送到 Dayflow API，由服务器进程本地打开 SQLite 并作为唯一写入者；媒体通过 `GET /api/v1/media/...` 读取。客户端不得通过共享文件夹或网络盘直接打开服务器 SQLite，也不得绕过语义命令执行 SQL。云端首次连接是空数据库，不会自动上传本地数据；未配置、启动认证失败或云端不可达时桌面端回退本地。命令行、MCP 与 `npm run task` 仍只操作本机数据，云端模式下请以桌面端显示为准。部署步骤见 `docs/cloud-deployment.md`，边界与 API 设计见 `docs/linux-backend-evolution-plan.md`。
+3.3.0 起提供可选的云端同步。桌面端在“设置 → 云端同步”配置服务器地址和访问令牌后，业务命令通过 HTTPS 发送到 Dayflow API，由服务器进程本地打开 SQLite 并作为唯一写入者；媒体通过 `GET /api/v1/media/...` 读取。客户端不得通过共享文件夹或网络盘直接打开服务器 SQLite，也不得绕过语义命令执行 SQL。云端首次连接是空数据库，不会自动上传本地数据；未配置、启动认证失败或云端不可达时桌面端回退本地。命令行、MCP 与 `npm run task` 在桌面端运行时通过本地控制管道复用桌面端当前数据源（云端模式下即云端）；桌面端未运行且已配置云端时会拒绝操作，请先启动桌面端。部署步骤见 `docs/cloud-deployment.md`，边界与 API 设计见 `docs/linux-backend-evolution-plan.md`。
 
 当前可通过 Dayflow MCP 直接调用同一语义仓储；MCP 不开放任意 SQL，所有写入必须提交最近读取的 `version`。工具、配置和 Agent 操作流程见 `DAYFLOW_MCP_GUIDE.md`。远程 MCP 尚未开放；Linux 正式迁移、Tailscale、验收和回滚步骤见 `docs/linux-server-migration-guide.md`。

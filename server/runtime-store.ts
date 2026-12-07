@@ -5,9 +5,20 @@ import { createStore, resolveDefaultDataDir, ValidationError, type DataStore } f
 
 export type RuntimeDataStore = DataStore | SqliteDataStore;
 
+export type AgentRuntimeInfo =
+  | ResolvedRuntimeStorage
+  | {
+      format: 1;
+      backend: "desktop";
+      engine: "local" | "cloud";
+      databaseFile: null;
+      source: "desktop";
+      databasePath: null;
+    };
+
 export type RuntimeDataStoreHandle = {
   dataDir: string;
-  runtime: ResolvedRuntimeStorage;
+  runtime: AgentRuntimeInfo;
   store: RuntimeDataStore;
 };
 
