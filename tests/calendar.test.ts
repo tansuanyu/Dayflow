@@ -36,5 +36,11 @@ test("节气会高亮并覆盖普通农历日期", () => {
 test("法定放假与调休上班使用已公布年度安排", () => {
   assert.deepEqual(officialDayFor("2026-02-17"), { type: "rest", label: "休" });
   assert.deepEqual(officialDayFor("2026-01-04"), { type: "work", label: "班" });
-  assert.equal(officialDayFor("2027-01-01"), null);
+  assert.deepEqual(officialDayFor("2027-01-01"), { type: "rest", label: "休" });
+  assert.deepEqual(officialDayFor("2027-02-06"), { type: "rest", label: "休" });
+  assert.deepEqual(officialDayFor("2027-01-31"), { type: "work", label: "班" });
+  assert.deepEqual(officialDayFor("2027-05-08"), { type: "work", label: "班" });
+  assert.deepEqual(officialDayFor("2027-09-26"), { type: "work", label: "班" });
+  assert.deepEqual(officialDayFor("2027-10-09"), { type: "work", label: "班" });
+  assert.equal(officialDayFor("2027-03-01"), null);
 });

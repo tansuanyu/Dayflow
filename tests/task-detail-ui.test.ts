@@ -35,12 +35,12 @@ test("手机端边缘滑动与任务详情新布局", async () => {
     readFile(new URL("../capacitor.config.ts", import.meta.url), "utf8"),
   ]);
   assert.match(mobile, /isDoubleBack/);
-  assert.match(mobile, /addListener\("edgeGesture"/);
   assert.match(mobile, /addListener\("backButton"/);
+  assert.match(mobile, /lastBackEventAt < 300/);
   assert.match(mobile, /exitApp/);
   assert.match(mobile, /再返回一次退出/);
-  assert.doesNotMatch(mobile, /detectEdgeSwipe|touchstart/);
-  assert.match(capacitor, /enableEdgeGestureHandler: true/);
+  assert.doesNotMatch(mobile, /edgeGesture|detectEdgeSwipe|touchstart/);
+  assert.doesNotMatch(capacitor, /enableEdgeGestureHandler/);
   assert.match(page, /className="task-detail-scroll"/);
   assert.match(page, /task-detail-meta-grid/);
   assert.match(page, /task-detail-panel/);

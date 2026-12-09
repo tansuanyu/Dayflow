@@ -116,6 +116,7 @@ function datesBetween(start: string, end: string): string[] {
 // 国务院办公厅年度节假日通知。只录入已经正式公布的年份，避免推测未来安排。
 // 2025: https://www.gov.cn/zhengce/zhengceku/202411/content_6986383.htm
 // 2026: https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+// 2027: https://www.gov.cn/zhengce/content/202611/content_7085101.htm
 const officialRestDates = new Set([
   "2025-01-01",
   ...datesBetween("2025-01-28", "2025-02-04"),
@@ -130,11 +131,19 @@ const officialRestDates = new Set([
   ...datesBetween("2026-06-19", "2026-06-21"),
   ...datesBetween("2026-09-25", "2026-09-27"),
   ...datesBetween("2026-10-01", "2026-10-07"),
+  ...datesBetween("2027-01-01", "2027-01-03"),
+  ...datesBetween("2027-02-05", "2027-02-13"),
+  ...datesBetween("2027-04-03", "2027-04-05"),
+  ...datesBetween("2027-05-01", "2027-05-05"),
+  "2027-06-09",
+  "2027-09-15",
+  ...datesBetween("2027-10-01", "2027-10-07"),
 ]);
 
 const officialWorkDates = new Set([
   "2025-01-26", "2025-02-08", "2025-04-27", "2025-09-28", "2025-10-11",
   "2026-01-04", "2026-02-14", "2026-02-28", "2026-05-09", "2026-09-20", "2026-10-10",
+  "2027-01-31", "2027-02-14", "2027-05-08", "2027-09-26", "2027-10-09",
 ]);
 
 export function officialDayFor(date: string): OfficialDay | null {

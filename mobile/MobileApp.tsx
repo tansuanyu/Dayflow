@@ -59,6 +59,7 @@ export function MobileApp() {
     }
     void SplashScreen.hide();
     let lastBackAt = 0;
+    let lastBackEventAt = 0;
     let hint: HTMLDivElement | null = null;
     let hintTimer = 0;
     const showHint = (text: string) => {
@@ -89,6 +90,8 @@ export function MobileApp() {
     };
     const handleBack = () => {
       const now = Date.now();
+      if (now - lastBackEventAt < 300) return;
+      lastBackEventAt = now;
       if (isDoubleBack(lastBackAt, now)) {
         void CapacitorApp.exitApp();
         return;
@@ -102,12 +105,8 @@ export function MobileApp() {
       showHint("再返回一次退出");
     };
     const backListener = CapacitorApp.addListener("backButton", handleBack);
-    const edgeListener = CapacitorApp.addListener("edgeGesture", (event) => {
-      if (event.phase === "commit") handleBack();
-    });
     return () => {
       void backListener.then((handle) => handle.remove());
-      void edgeListener.then((handle) => handle.remove());
       cleanupStatusTone?.();
       window.clearTimeout(hintTimer);
       hint?.remove();

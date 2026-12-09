@@ -10,11 +10,6 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: false,
   },
-  plugins: {
-    App: {
-      enableEdgeGestureHandler: true,
-    },
-  },
 };
 
 export default config;
