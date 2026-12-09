@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import type { DayflowCloudStatus } from "@/shared/ipc";
+import { defaultCloudEndpoint, type DayflowCloudStatus } from "@/shared/ipc";
 
-const defaultEndpoint = "https://data.yuebai.cafe/dayflow-api";
+const defaultEndpoint = defaultCloudEndpoint;
 
 const connectionLabels: Record<DayflowCloudStatus["connection"], string> = {
   unconfigured: "未配置云端",

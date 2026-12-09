@@ -73,6 +73,9 @@ export type DayflowCloudTestInput = { endpoint: string; token: string };
 
 export type DayflowCloudTestResult = { serverVersion: string | null; latencyMs: number; stateVersion: string };
 
+export const defaultCloudEndpoint = "https://data.yuebai.cafe/dayflow-api";
+export const legacyCloudEndpoint = "https://data.yuebai.cafe:8443/dayflow-api";
+
 export type WallpaperFileSource =
   | { available: true; kind: "video" | "image"; url: string }
   | { available: false; reason: string };

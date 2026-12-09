@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { defaultCloudEndpoint, legacyCloudEndpoint } from "../shared/ipc";
 import { normalizeCloudEndpoint, validateCloudToken } from "./cloud-client";
 import type { CloudConfigSnapshot, CloudConfigStore } from "./data-backend";
 
@@ -31,7 +32,8 @@ export function createCloudConfigStore(options: { userDataRoot: string; safeStor
     if (!endpointValue || !data) return { configured: false, error: "云端配置不完整，请重新配置" };
     let endpoint: string;
     try {
-      endpoint = normalizeCloudEndpoint(endpointValue);
+      const normalized = normalizeCloudEndpoint(endpointValue);
+      endpoint = normalized === legacyCloudEndpoint ? defaultCloudEndpoint : normalized;
     } catch (error) {
       return { configured: false, error: error instanceof Error ? error.message : "云端地址无效" };
     }

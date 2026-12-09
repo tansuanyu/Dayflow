@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { createCloudConfigStore, type SecureStorageLike } from "../server/cloud-config";
+import { defaultCloudEndpoint, legacyCloudEndpoint } from "../shared/ipc";
 import { createTemporaryDirectory } from "./temporary-directory";
 
 const token = "cloud-config-token-0123456789abcdef0123456789";
@@ -31,7 +32,17 @@ test("云端配置加密保存并在读取时还原", async () => {
   assert.deepEqual(await store.read(), { configured: false });
 });
 
-test("无效地址和不可用加密会拒绝保存", async () => {
+test("旧的 8443 地址会自动迁移到 443", async () => {
+  const root = await createTemporaryDirectory("dayflow-cloud-config-");
+  const store = createCloudConfigStore({ userDataRoot: root, safeStorage: fakeSafeStorage() });
+  await store.write({ endpoint: legacyCloudEndpoint, token });
+  const loaded = await store.read();
+  assert.equal(loaded.configured, true);
+  assert.equal(loaded.endpoint, defaultCloudEndpoint);
+  assert.equal(loaded.token, token);
+});
+
+test("非法地址和不可用加密会拒绝保存", async () => {
   const root = await createTemporaryDirectory("dayflow-cloud-config-");
   const store = createCloudConfigStore({ userDataRoot: root, safeStorage: fakeSafeStorage() });
   await assert.rejects(() => store.write({ endpoint: "http://example.com", token }), /HTTPS/);

@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
 import { SecureStoragePlugin } from "capacitor-secure-storage-plugin";
+import { defaultCloudEndpoint, legacyCloudEndpoint } from "@/shared/ipc";
 
 const endpointKey = "dayflow.endpoint";
 const tokenKey = "dayflow.token";
@@ -13,17 +14,26 @@ function isNative(): boolean {
 
 export async function readMobileConfig(): Promise<MobileConfig> {
   if (isNative()) {
-    const endpoint = (await Preferences.get({ key: endpointKey })).value;
+    const storedEndpoint = (await Preferences.get({ key: endpointKey })).value;
+    const endpoint = storedEndpoint === legacyCloudEndpoint ? defaultCloudEndpoint : storedEndpoint;
     let token: string | null = null;
     try {
       token = (await SecureStoragePlugin.get({ key: tokenKey })).value;
     } catch {
       token = null;
     }
+    if (storedEndpoint === legacyCloudEndpoint) {
+      await Preferences.set({ key: endpointKey, value: defaultCloudEndpoint });
+    }
     return { endpoint: endpoint || null, token: token || null };
   }
   console.warn("Dayflow mobile preview: falling back to localStorage for cloud credentials");
-  return { endpoint: localStorage.getItem(endpointKey), token: localStorage.getItem(tokenKey) };
+  const storedEndpoint = localStorage.getItem(endpointKey);
+  if (storedEndpoint === legacyCloudEndpoint) {
+    localStorage.setItem(endpointKey, defaultCloudEndpoint);
+    return { endpoint: defaultCloudEndpoint, token: localStorage.getItem(tokenKey) };
+  }
+  return { endpoint: storedEndpoint, token: localStorage.getItem(tokenKey) };
 }
 
 export async function saveMobileConfig(endpoint: string, token: string): Promise<void> {
