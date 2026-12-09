@@ -1,7 +1,7 @@
 {
   "name": "dayflow-local-planner",
   "productName": "Dayflow",
-  "version": "3.4.2",
+  "version": "3.4.3",
   "description": "本地优先的日程、任务与项目管理工具",
   "author": "Dayflow",
   "main": "desktop/main.cjs",

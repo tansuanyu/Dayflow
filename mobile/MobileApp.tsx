@@ -9,6 +9,7 @@ import Home from "@/app/page";
 import { CloudSyncSettings } from "@/app/cloud-settings";
 import type { DayflowCloudStatus } from "@/shared/ipc";
 import { initializeMobile } from "./bridge";
+import { isDoubleBack } from "./back-gesture";
 
 export function MobileApp() {
   const [status, setStatus] = useState<DayflowCloudStatus | null>(null);
@@ -57,17 +58,59 @@ export function MobileApp() {
       cleanupStatusTone = () => observer.disconnect();
     }
     void SplashScreen.hide();
-    const listener = CapacitorApp.addListener("backButton", ({ canGoBack }) => {
+    let lastBackAt = 0;
+    let hint: HTMLDivElement | null = null;
+    let hintTimer = 0;
+    const showHint = (text: string) => {
+      if (!hint) {
+        hint = document.createElement("div");
+        hint.className = "edge-swipe-hint";
+        document.body.appendChild(hint);
+      }
+      hint.textContent = text;
+      window.clearTimeout(hintTimer);
+      hintTimer = window.setTimeout(() => {
+        hint?.remove();
+        hint = null;
+      }, 1400);
+    };
+    const closeTopLayer = () => {
+      const close = document.querySelector<HTMLElement>(".photo-original-close, .overlay .drawer-head .close, .overlay .close");
+      if (close) {
+        close.click();
+        return true;
+      }
+      const overlay = document.querySelector<HTMLElement>(".overlay");
+      if (overlay) {
+        overlay.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        return true;
+      }
+      return false;
+    };
+    const handleBack = () => {
+      const now = Date.now();
+      if (isDoubleBack(lastBackAt, now)) {
+        void CapacitorApp.exitApp();
+        return;
+      }
+      lastBackAt = now;
+      if (closeTopLayer()) return;
       if (window.location.hash && window.location.hash !== "#today") {
         window.location.hash = "today";
         return;
       }
-      if (canGoBack) window.history.back();
-      else void CapacitorApp.exitApp();
+      showHint("再返回一次退出");
+    };
+    const backListener = CapacitorApp.addListener("backButton", handleBack);
+    const edgeListener = CapacitorApp.addListener("edgeGesture", (event) => {
+      if (event.phase === "commit") handleBack();
     });
     return () => {
-      void listener.then((handle) => handle.remove());
+      void backListener.then((handle) => handle.remove());
+      void edgeListener.then((handle) => handle.remove());
       cleanupStatusTone?.();
+      window.clearTimeout(hintTimer);
+      hint?.remove();
       delete window.__dayflowSetStatusBar;
     };
   }, []);

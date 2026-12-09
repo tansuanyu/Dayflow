@@ -7,8 +7,8 @@
 当前示例环境：
 
 - 阿里云 ECS，Ubuntu 24.04，2 vCPU / 1.7 GiB 内存（已有 2 GiB swap）
-- 80/443 被云厂商拦截，现有 nginx 在 **8443** 提供 `data.yuebai.cafe` 的 HTTPS
-- 本服务使用 `https://data.yuebai.cafe:8443/dayflow-api/`
+- 备案已通过，nginx 在 **443** 提供 `data.yuebai.cafe` 的 HTTPS；8443 作为过渡端口保留
+- 本服务使用 `https://data.yuebai.cafe/dayflow-api/`
 - 数据目录 `/srv/data/apps/dayflow`，Node 安装到 `/opt/dayflow/node`
 
 ## 1. 构建产物
@@ -100,7 +100,7 @@ curl -fsS http://127.0.0.1:8787/health/ready
 ## 6. nginx 反向代理
 
 将 `deploy/nginx/dayflow-api.location.conf` 中的 location 放入现有
-`data.yuebai.cafe:8443` 的 server 块（通常在 `/etc/nginx/sites-available/data`）：
+`data.yuebai.cafe:443` 的 server 块（通常在 `/etc/nginx/sites-available/data`）：
 
 ```bash
 sudo cp /etc/nginx/sites-available/data /root/nginx-data.conf.bak-$(date +%F-%H%M)
@@ -120,9 +120,9 @@ location 关键点：
 验证：
 
 ```bash
-curl -fsS https://data.yuebai.cafe:8443/dayflow-api/health/ready
+curl -fsS https://data.yuebai.cafe/dayflow-api/health/ready
 TOKEN=$(sudo cat /srv/data/apps/dayflow/secrets/api-token)
-curl -fsS -H "Authorization: Bearer $TOKEN" https://data.yuebai.cafe:8443/dayflow-api/api/v1/state | head -c 300
+curl -fsS -H "Authorization: Bearer $TOKEN" https://data.yuebai.cafe/dayflow-api/api/v1/state | head -c 300
 ```
 
 预期返回 `db:0` 与空任务列表。
@@ -130,7 +130,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" https://data.yuebai.cafe:8443/dayflo
 ## 7. 桌面端连接
 
 1. 打开 Dayflow → 设置 → 云端同步。
-2. 服务器地址：`https://data.yuebai.cafe:8443/dayflow-api`
+2. 服务器地址：`https://data.yuebai.cafe/dayflow-api`
 3. 访问令牌：粘贴 `/srv/data/apps/dayflow/secrets/api-token` 的内容。
 4. 点击“测试连接”，确认版本与延迟；勾选“云端初始为空”后点击“保存并连接”。
 5. 侧栏显示“云端已连接”，新建任务后重启应用确认数据仍在。
@@ -193,7 +193,7 @@ sudo systemctl restart dayflow-api
 | 现象 | 检查 |
 | --- | --- |
 | 桌面端“认证失败” | 令牌是否与服务器文件一致；nginx 是否误加 basic auth |
-| 连接超时 | 8443 是否可达；`curl` 是否走 TLS 1.3；服务是否监听 127.0.0.1:8787 |
+| 连接超时 | 443 是否可达（8443 仅作过渡）；`curl` 是否走 TLS 1.3；服务是否监听 127.0.0.1:8787 |
 | 413/请求过大 | nginx `client_max_body_size` 与 `DAYFLOW_MAX_BODY_BYTES` |
 | 桌面端“无法连接云端服务器（ECONNRESET）” | 桌面端通过 Electron Chromium 网络栈（`net.fetch`）访问；确认 API、nginx 与证书正常。Windows 系统 `curl` 走 Schannel，其 TLS 失败不能代表应用失败 |
 | Android 登录页提示 CORS/无法连接 | 确认 `DAYFLOW_CORS_ORIGINS` 包含 `https://localhost`（Capacitor）并重启 API；详细见 [`android-client.md`](android-client.md) |

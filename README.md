@@ -1,6 +1,6 @@
-# Dayflow 3.4.2 使用与维护手册
+# Dayflow 3.4.3 使用与维护手册
 
-Dayflow 3.4.2 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.1 新增 Android 云端客户端（Capacitor，无需离线数据）；3.4.2 起命令行与 MCP 可通过桌面端控制管道复用桌面端当前数据源（云端模式下即云端），今日任务按截止日期与优先级排序，任务支持只读详情与三点编辑，项目可删除。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
+Dayflow 3.4.3 是一款 Windows 本地优先的日程、任务、周期计划、项目、个人成就和照片归档工具。正式运行时由 Electron 主进程通过 IPC 管理本机 SQLite 数据库、媒体目录和随应用分发的离线地图资源，不启动 Web 服务，也不监听 `3000`、`8787` 或其他 TCP 端口。3.3.0 起支持可选的云端同步；3.4.1 新增 Android 云端客户端（Capacitor，无需离线数据）；3.4.2 起命令行与 MCP 可通过桌面端控制管道复用桌面端当前数据源（云端模式下即云端）；3.4.3 起云端主地址切换为 443，适配 Android 系统返回手势与返回键（一次返回、再次退出），并重做双端任务详情界面。版本变化与已知限制见 [`RELEASE_NOTES.md`](RELEASE_NOTES.md)。
 
 安装目录同时提供 [`AGENTS.md`](AGENTS.md)、[`DAYFLOW_AGENT_GUIDE.md`](DAYFLOW_AGENT_GUIDE.md) 和 [`DAYFLOW_MCP_GUIDE.md`](DAYFLOW_MCP_GUIDE.md)，供 AI Agent 或自动化工具通过命令行或 MCP 安全查询和维护 Dayflow 数据。
 
@@ -100,7 +100,7 @@ Dayflow 不要求账户、云端数据库或联网服务。诊断文件包含版
 
 3.3.0 起，桌面端可以在“设置 → 云端同步”配置自己的 Linux 云服务器（部署方法见 [`docs/cloud-deployment.md`](docs/cloud-deployment.md)）。认证成功后，任务、项目、成就、设置、历史和照片元数据都由云端 SQLite 保存，原图通过同一个 HTTPS API 读取；桌面端不再持有业务数据的写入副本。
 
-- 服务器地址示例：`https://data.yuebai.cafe:8443/dayflow-api`。
+- 服务器地址示例：`https://data.yuebai.cafe/dayflow-api`。
 - 访问令牌由服务器生成，客户端只通过 `Authorization: Bearer` 发送；令牌使用 Windows 凭据（DPAPI）加密保存在 `%APPDATA%\Dayflow\cloud.json`，不写入业务数据库、诊断文件或日志。
 - 首次连接云端是空数据库，**不会自动上传本地数据**；云端与本地是两套独立数据，切换前请确认。
 - 未配置云端、启动认证失败或云端不可达时，应用回退到本地数据并在顶栏提示；会话中网络中断会保持云端模式并自动重试，只有用户明确选择才会切回本地。

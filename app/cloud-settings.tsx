@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { DayflowCloudStatus } from "@/shared/ipc";
 
-const defaultEndpoint = "https://data.yuebai.cafe:8443/dayflow-api";
+const defaultEndpoint = "https://data.yuebai.cafe/dayflow-api";
 
 const connectionLabels: Record<DayflowCloudStatus["connection"], string> = {
   unconfigured: "未配置云端",
@@ -148,7 +148,7 @@ export function CloudSyncSettings({
             inputMode="url"
             spellCheck={false}
             autoComplete="off"
-            placeholder="https://data.yuebai.cafe:8443/dayflow-api"
+            placeholder="https://data.yuebai.cafe/dayflow-api"
             value={endpoint}
             onChange={(event) => setEndpointInput(event.target.value)}
           />

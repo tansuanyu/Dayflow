@@ -4208,10 +4208,12 @@ function TaskDetailsDialog({ task, state, date, onClose, onEdit }: { task: Task;
         : "进行中";
   const completionNote = completionNoteFor(task, state.history, task.recurrence ? date : "");
   const progress = task.recurrence ? recurrenceProgressFor(task, state.history, date) : null;
+  const overdue = Boolean(task.dueDate && task.dueDate < date);
+  const overcompleted = completionKind === "overcompleted";
   return (
     <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="drawer task-detail-drawer" role="dialog" aria-modal="true" aria-label={`任务详情：${task.title}`}>
-        <div className="drawer-head">
+        <div className="drawer-head task-detail-head">
           <div>
             <p className="eyebrow">TASK DETAIL</p>
             <h2>{task.title}</h2>
@@ -4220,34 +4222,73 @@ function TaskDetailsDialog({ task, state, date, onClose, onEdit }: { task: Task;
             ×
           </button>
         </div>
-        <div className="form-body task-detail-body">
-          <div className="task-detail-badges">
+        <div className="task-detail-scroll">
+          <div className="task-detail-hero">
             <span className={cn("priority", task.priority)}>{priorityLabel[task.priority]}</span>
-            <span className="task-detail-status">{statusLabel}</span>
+            <span className={cn("task-detail-status", completionKind ? "done" : task.status === "archived" ? "archived" : "active")}>{statusLabel}</span>
             {task.recurrence && <span className="cycle">↻ 周期</span>}
+            {project && (
+              <span className="task-detail-project">
+                <i style={{ background: project.color }} />
+                {project.name}
+              </span>
+            )}
           </div>
-          <dl className="task-detail-list">
-            <div><dt>项目</dt><dd>{project?.name || "无项目"}</dd></div>
-            <div><dt>计划日期</dt><dd>{task.scheduledDate ? dateLabel(task.scheduledDate) : "未设置"}</dd></div>
-            <div><dt>截止日期</dt><dd>{task.dueDate ? dateLabel(task.dueDate) : "未设置"}</dd></div>
-            {task.recurrence && <div><dt>周期规则</dt><dd>{recurrenceLabel(task.recurrence)}</dd></div>}
-            {progress && <div><dt>周期进度</dt><dd>{progress.completed} / {progress.expected} 次完成 · {progress.rate}%</dd></div>}
-            <div><dt>标签</dt><dd>{task.tags.length ? task.tags.map((tag) => `#${tag}`).join(" ") : "无"}</dd></div>
-          </dl>
-          <section className="task-detail-section">
-            <h3>说明</h3>
+          <div className="task-detail-meta-grid">
+            <div className="task-detail-meta-card">
+              <span>计划日期</span>
+              <strong>{task.scheduledDate ? dateLabel(task.scheduledDate) : "未设置"}</strong>
+            </div>
+            <div className={cn("task-detail-meta-card", overdue && "overdue")}>
+              <span>截止日期</span>
+              <strong>{task.dueDate ? dateLabel(task.dueDate) : "未设置"}</strong>
+            </div>
+            {task.recurrence && (
+              <div className="task-detail-meta-card wide">
+                <span>周期规则</span>
+                <strong>{recurrenceLabel(task.recurrence)}</strong>
+              </div>
+            )}
+            {progress && (
+              <div className="task-detail-meta-card wide">
+                <span>周期进度</span>
+                <strong>{progress.completed} / {progress.expected} 次完成 · {progress.rate}%</strong>
+                <div className="task-detail-progress">
+                  <i style={{ width: `${progress.rate}%` }} />
+                </div>
+              </div>
+            )}
+          </div>
+          {task.tags.length > 0 && (
+            <div className="task-detail-tags">
+              {task.tags.map((tag) => (
+                <span key={tag}>#{tag}</span>
+              ))}
+            </div>
+          )}
+          <section className="task-detail-panel">
+            <header>
+              <i>≡</i>
+              <h3>任务说明</h3>
+            </header>
             <p>{task.description || "暂无说明"}</p>
           </section>
           {completionNote && (
-            <section className="task-detail-section">
-              <h3>完成说明</h3>
+            <section className={cn("task-detail-panel", "completion", overcompleted && "overcompleted")}>
+              <header>
+                <i>{overcompleted ? "★" : "✓"}</i>
+                <h3>{overcompleted ? "超量完成说明" : "完成说明"}</h3>
+              </header>
               <p>{completionNote}</p>
             </section>
           )}
         </div>
-        <div className="drawer-foot">
-          <button className="secondary" onClick={onClose}>关闭</button>
-          <button className="primary" onClick={onEdit}>编辑任务</button>
+        <div className="drawer-foot task-detail-foot">
+          <span>{task.recurrence ? "周期任务按实例记录完成" : "只读详情"}</span>
+          <div>
+            <button className="secondary" onClick={onClose}>关闭</button>
+            <button className="primary" onClick={onEdit}>编辑任务</button>
+          </div>
         </div>
       </section>
     </div>

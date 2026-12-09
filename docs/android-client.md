@@ -7,6 +7,7 @@
 - 今日、全部任务、日历、周期统计、项目、成就、图片列表/详情、设置。
 - 新建/编辑/完成任务、批量任务操作、主题、备份/恢复（云端快照）、任务校验。
 - 图片使用系统相册单张或多选导入；成就与封面图片上传可用。
+- 适配 Android 系统返回手势与返回键：第一次返回关闭当前菜单或回到今日页，1.8 秒内连续第二次返回退出应用。
 - 不提供：离线地图、按本地目录批量导入、进入密码、托盘/壁纸/窗口控制、桌面诊断目录、离线缓存。
 - 断网时保留当前页面并显示重连提示；恢复网络后自动重连。
 
@@ -108,7 +109,7 @@ sdk.dir=C:/Android/sdk
 ## 首次使用
 
 1. 打开 Dayflow，首次会显示云端登录页。
-2. 服务器地址：`https://data.yuebai.cafe:8443/dayflow-api`
+2. 服务器地址：`https://data.yuebai.cafe/dayflow-api`
 3. 访问令牌：服务器 `/srv/data/apps/dayflow/secrets/api-token` 的内容。
 4. 点击“测试连接”，确认后勾选“云端初始为空”，再点“保存并连接”。
 
@@ -132,7 +133,7 @@ sdk.dir=C:/Android/sdk
 
 | 现象 | 处理 |
 | --- | --- |
-| 登录页提示“无法连接云端服务器” | 确认手机网络能访问 8443；服务器 `journalctl -u dayflow-api` 是否收到 `/meta` |
+| 登录页提示“无法连接云端服务器” | 确认手机网络能访问 443；服务器 `journalctl -u dayflow-api` 是否收到 `/meta` |
 | 浏览器/WebView 报 CORS | 检查 `DAYFLOW_CORS_ORIGINS` 是否包含 `https://localhost`，重启 API |
 | 登录后立即回到登录页 | 令牌错误或已轮换；重新从服务器读取令牌 |
 | 图片空白 | 检查 `/api/v1/media` 是否 200；令牌是否有空格；CORS 是否允许 `Authorization` |

@@ -26,3 +26,25 @@ test("手机端三个点缩小且顶部加号居中", async () => {
   assert.match(styles, /\.topbar \.primary \{ display: flex; align-items: center; justify-content: center;/);
   assert.match(styles, /\.topbar \.primary::after \{ display: block; line-height: 1;/);
 });
+
+test("手机端边缘滑动与任务详情新布局", async () => {
+  const [mobile, page, styles, capacitor] = await Promise.all([
+    readFile(new URL("../mobile/MobileApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../capacitor.config.ts", import.meta.url), "utf8"),
+  ]);
+  assert.match(mobile, /isDoubleBack/);
+  assert.match(mobile, /addListener\("edgeGesture"/);
+  assert.match(mobile, /addListener\("backButton"/);
+  assert.match(mobile, /exitApp/);
+  assert.match(mobile, /再返回一次退出/);
+  assert.doesNotMatch(mobile, /detectEdgeSwipe|touchstart/);
+  assert.match(capacitor, /enableEdgeGestureHandler: true/);
+  assert.match(page, /className="task-detail-scroll"/);
+  assert.match(page, /task-detail-meta-grid/);
+  assert.match(page, /task-detail-panel/);
+  assert.match(styles, /\.task-detail-scroll/);
+  assert.match(styles, /\.task-detail-meta-card/);
+  assert.match(styles, /\.task-detail-panel/);
+});
